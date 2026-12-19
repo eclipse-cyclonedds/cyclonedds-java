@@ -1,0 +1,158 @@
+# Copyright(c) 2026 Sven Trittler
+#
+# This program and the accompanying materials are made available under the
+# terms of the Eclipse Public License v. 2.0 which is available at
+# http://www.eclipse.org/legal/epl-2.0, or the Eclipse Distribution License
+# v. 1.0 which is available at
+# http://www.eclipse.org/org/documents/edl-v10.php.
+#
+# SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
+name: Code coverage
+
+on:
+  push:
+    branches: ['master']
+  pull_request:
+    branches: ['master']
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  JACOCO_VERSION: 0.8.16
+  JACOCO_AGENT_SHA256: 37ae2f374ad77e85c59c6e5b46565226c3ac3cb460ac19de0bcb844ac2f43e33
+  JACOCO_CLI_SHA256: 1f2a806225623fbd9f53d1ee0e42a6975323de0adebe01c12fc464ed147d756a
+  # Cross-process DDS tests must not depend on the runner's multicast network.
+  CYCLONEDDS_URI: '<CycloneDDS><Domain><General><Interfaces><NetworkInterface address="127.0.0.1"/></Interfaces><AllowMulticast>false</AllowMulticast></General><Discovery><ParticipantIndex>auto</ParticipantIndex><Peers><Peer Address="127.0.0.1"/></Peers></Discovery></Domain></CycloneDDS>'
+
+jobs:
+  coverage:
+    name: Generate and upload coverage reports
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install coverage tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends lcov
+          tools="$RUNNER_TEMP/jacoco"
+          mkdir -p "$tools"
+          base=https://repo1.maven.org/maven2/org/jacoco
+          curl -sSfL -o "$tools/jacocoagent.jar" "$base/org.jacoco.agent/$JACOCO_VERSION/org.jacoco.agent-$JACOCO_VERSION-runtime.jar"
+          curl -sSfL -o "$tools/jacococli.jar" "$base/org.jacoco.cli/$JACOCO_VERSION/org.jacoco.cli-$JACOCO_VERSION-nodeps.jar"
+          sha256sum -c - <<EOF
+          $JACOCO_AGENT_SHA256  $tools/jacocoagent.jar
+          $JACOCO_CLI_SHA256  $tools/jacococli.jar
+          EOF
+
+      - name: Build core master or matching release tag
+        env:
+          CYCLONEDDS_CORE_REF: ${{ github.ref_type == 'tag' && format('refs/tags/{0}', github.ref_name) || 'refs/heads/master' }}
+        run: |
+          git init "$RUNNER_TEMP/core"
+          git -C "$RUNNER_TEMP/core" remote add origin https://github.com/eclipse-cyclonedds/cyclonedds.git
+          git -C "$RUNNER_TEMP/core" fetch --depth 1 origin "$CYCLONEDDS_CORE_REF"
+          git -C "$RUNNER_TEMP/core" checkout --detach FETCH_HEAD
+          echo "Cyclone DDS core ref: $CYCLONEDDS_CORE_REF"
+          git -C "$RUNNER_TEMP/core" rev-parse HEAD
+          cmake -S "$RUNNER_TEMP/core" -B "$RUNNER_TEMP/core-build" \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/core-install" -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=OFF -DBUILD_EXAMPLES=OFF -DENABLE_SECURITY=OFF -DENABLE_SSL=OFF
+          cmake --build "$RUNNER_TEMP/core-build" --parallel 4
+          cmake --install "$RUNNER_TEMP/core-build"
+
+      # Every test and helper script starts the JVM through Java_JAVA_EXECUTABLE.
+      # A wrapper adds the JaCoCo agent to each of them. JAVA_TOOL_OPTIONS would
+      # also work, but its "Picked up ..." stderr notice breaks tests that parse
+      # JVM output.
+      - name: Create JaCoCo java wrapper
+        run: |
+          wrapper="$RUNNER_TEMP/jacoco/java"
+          cat > "$wrapper" <<EOF
+          #!/bin/sh
+          exec "$JAVA_HOME/bin/java" "-javaagent:$RUNNER_TEMP/jacoco/jacocoagent.jar=destfile=$GITHUB_WORKSPACE/build/jacoco.exec,append=true,includes=org.eclipse.cyclonedds.*:org.omg.type.*" "\$@"
+          EOF
+          chmod +x "$wrapper"
+          cat "$wrapper"
+
+      - name: Configure binding with native coverage
+        run: >-
+          cmake -S . -B build
+          -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/core-install"
+          -DCYCLONEDDS_CORE_SOURCE_DIR="$RUNNER_TEMP/core"
+          -DJava_JAVA_EXECUTABLE="$RUNNER_TEMP/jacoco/java"
+          -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_C_FLAGS="--coverage"
+          -DCMAKE_SHARED_LINKER_FLAGS="--coverage"
+          -DCMAKE_EXE_LINKER_FLAGS="--coverage"
+          -DBUILD_EXAMPLES=OFF
+
+      - name: Build binding and tests
+        run: cmake --build build --parallel 4
+
+      - name: Run tests
+        run: ctest --test-dir build --output-on-failure -j 2
+
+      - name: Collect Java coverage
+        run: >-
+          java -jar "$RUNNER_TEMP/jacoco/jacococli.jar" report build/jacoco.exec
+          --classfiles build/org.eclipse.cyclonedds.jar
+          --classfiles build/idl4-java-api.jar
+          --classfiles build/src/buildtools/org.eclipse.cyclonedds.idlc-launcher.jar
+          --sourcefiles src/ddsjava
+          --sourcefiles src/buildtools/src/main/java
+          --xml coverage-java.xml
+          --html coverage-java-html
+
+      - name: Collect native C coverage
+        run: |
+          lcov --capture \
+            --directory build \
+            --base-directory "$PWD" \
+            --no-external \
+            --branch-coverage \
+            --output-file coverage-native-raw.info
+          lcov --extract coverage-native-raw.info \
+            "$PWD/src/jni/*" \
+            "$PWD/src/idljava/*" \
+            --branch-coverage \
+            --output-file coverage-native.info
+          lcov --summary coverage-native.info --branch-coverage
+
+      - name: Upload coverage reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-reports
+          path: |
+            coverage-java.xml
+            coverage-java-html
+            coverage-native.info
+          if-no-files-found: ignore
+
+      # Codecov is only set up for the upstream repository; pull requests and
+      # forks still build and collect coverage but do not upload.
+      - name: Upload coverage to Codecov
+        if: github.repository == 'eclipse-cyclonedds/cyclonedds-java' && github.event_name != 'pull_request'
+        uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f # v7.0.0
+        with:
+          use_oidc: true
+          files: coverage-java.xml,coverage-native.info
+          fail_ci_if_error: true
