@@ -2,6 +2,7 @@
 
 [![Website](https://img.shields.io/badge/web-cyclonedds.io-blue)](https://cyclonedds.io)
 [![Community](https://img.shields.io/badge/discord-join%20community-5865f2)](https://discord.gg/BkRYQPpZVV)
+[![Maven Central](https://img.shields.io/maven-central/v/org.eclipse.cyclonedds/org.eclipse.cyclonedds?logo=apachemaven)](https://central.sonatype.com/artifact/org.eclipse.cyclonedds/org.eclipse.cyclonedds)
 [![Code Coverage](https://codecov.io/gh/eclipse-cyclonedds/cyclonedds-java/graph/badge.svg)](https://codecov.io/github/eclipse-cyclonedds/cyclonedds-java)
 
 The official Java binding for [Eclipse Cyclone DDS](https://github.com/eclipse-cyclonedds/cyclonedds) using the **official OMG DDS-Java API** and generated IDL4-Java types.
