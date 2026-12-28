@@ -176,7 +176,7 @@ final class Policies {
         values[36] = options == null || options.isIgnoreStringBounds() ? 1 : 0;
         values[37] = options != null && options.isIgnoreMemberNames() ? 1 : 0;
         values[38] = options != null && options.isPreventTypeWidening() ? 1 : 0;
-        values[39] = options == null || options.isForceTypeValidation() ? 1 : 0;
+        values[39] = options != null && options.isForceTypeValidation() ? 1 : 0;
         Property properties = (Property) qos.get(Property.class);
         BinaryProperty binary = (BinaryProperty) qos.get(BinaryProperty.class);
         EntityName name = (EntityName) qos.get(EntityName.class);
