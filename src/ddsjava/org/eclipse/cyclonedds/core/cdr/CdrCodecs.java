@@ -117,7 +117,11 @@ public final class CdrCodecs {
     }
     /** Resolves recursive codec references only when a value is actually encoded. */
     public static <T> Codec<T> lazy(Supplier<Codec<T>> supplier) {
-        return of((w, value) -> supplier.get().write(w, value), r -> supplier.get().read(r));
+        return new Codec<>() {
+            public void write(CdrWriter w, T value) { supplier.get().write(w, value); }
+            public T read(CdrReader r) { return supplier.get().read(r); }
+            @Override public void copyKeys(T target, T source) { supplier.get().copyKeys(target, source); }
+        };
     }
     public static <T, L extends List<T>> Codec<L> primitiveSequence(Codec<T> element, int bound, Supplier<L> factory) {
         return new Codec<>() {
