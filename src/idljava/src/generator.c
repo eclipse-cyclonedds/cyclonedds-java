@@ -1021,10 +1021,11 @@ static bool unique_names(const idl_node_t *nodes) {
       }
     }
     if (idl_is_const(a)) for (const idl_node_t *b = nodes; b; b = b->next)
-      if (!idl_is_const(b) && !idl_is_forward(b) && strcmp(constants_container(a), mapped_name(b)) == 0) {
+      if (!idl_is_const(b) && !idl_is_forward(b) && !idl_is_typedef(b) && strcmp(constants_container(a), mapped_name(b)) == 0) {
         fprintf(stderr, "idljava: naming collision with constants container %s\n", constants_container(a)); return false;
       }
     if (idl_mask(a) & IDL_ANNOTATION) for (const idl_node_t *b = nodes; b; b = b->next) {
+      if (idl_is_typedef(b)) continue; /* Its declarators have names, the typedef has none. */
       size_t n = strlen(mapped_name(a));
       if (strlen(mapped_name(b)) == n + 5 && strncmp(mapped_name(a), mapped_name(b), n) == 0 && strcmp(mapped_name(b) + n, "Group") == 0) {
         fprintf(stderr, "idljava: naming collision with annotation Group container\n"); return false;
