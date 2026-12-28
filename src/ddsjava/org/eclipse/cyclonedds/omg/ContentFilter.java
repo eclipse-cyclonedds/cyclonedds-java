@@ -118,7 +118,14 @@ final class ContentFilter {
             }
             if (!(current.isPrimitive() || current.isEnum() || CharSequence.class.isAssignableFrom(current) || Number.class.isAssignableFrom(current))) throw invalid("A scalar field is required");
             return x -> {
-                try { Object value = x; for (Method method : methods) value = method.invoke(value); return value instanceof CharSequence text ? text.toString() : value; }
+                try {
+                    Object value = x;
+                    for (Method method : methods) {
+                        value = method.invoke(value);
+                        if (value == null) throw new IllegalArgumentException("Filter fields cannot be optional: " + token);
+                    }
+                    return value instanceof CharSequence text ? text.toString() : value;
+                }
                 catch (ReflectiveOperationException e) { throw new IllegalArgumentException("Cannot access filter field", e); }
             };
         }

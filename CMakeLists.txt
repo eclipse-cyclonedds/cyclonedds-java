@@ -263,6 +263,13 @@ if(BUILD_TESTING)
   endforeach()
   add_test(NAME cdr COMMAND ${Java_JAVA_EXECUTABLE} -ea -cp "${TEST_CP}" org.eclipse.cyclonedds.tests.CdrTest)
   add_test(NAME packed-byte-sequence COMMAND ${Java_JAVA_EXECUTABLE} -ea -cp "${TEST_CP}" org.eclipse.cyclonedds.tests.PackedByteSequenceTest)
+  foreach(provider_test ContentFilter)
+    string(TOLOWER "${provider_test}" provider_name)
+    add_test(NAME "omg-${provider_name}" COMMAND ${Java_JAVA_EXECUTABLE} -ea
+      "-Dorg.omg.dds.serviceClassName=org.eclipse.cyclonedds.omg.CycloneServiceEnvironment"
+      -cp "${TEST_CP}" "org.eclipse.cyclonedds.omg.${provider_test}Test")
+    set_tests_properties("omg-${provider_name}" PROPERTIES TIMEOUT 60)
+  endforeach()
   add_test(NAME idl-generator COMMAND ${Java_JAVA_EXECUTABLE} -ea
     -cp "${TEST_CP}${CP_SEPARATOR}$<TARGET_PROPERTY:idlc-launcher,JAR_FILE>"
     org.eclipse.cyclonedds.tests.IdlGeneratorTest "${UNIVERSAL_IDLC_JAR}")
