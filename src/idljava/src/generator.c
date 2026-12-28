@@ -629,7 +629,8 @@ static idl_retcode_t emit_struct(FILE *out, const idl_pstate_t *pstate, const id
   }
   fprintf(out, "    public %s() {}\n", name);
   if (count || base) {
-    fprintf(out, "    public %s(", name);
+    /* Setters stay overridable; JDK 21+ lint reports calling them from a constructor. */
+    fprintf(out, "    @SuppressWarnings(\"this-escape\") public %s(", name);
     if (base) { char *q = qualified(&base->node, ".", true); fprintf(out, "%s $parent", q); free(q); }
     for (size_t i = inherited; i < count; i++) {
       if (i > inherited || base) fputs(", ", out);
