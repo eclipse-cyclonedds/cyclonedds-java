@@ -13,11 +13,12 @@
 package org.eclipse.cyclonedds.omg;
 
 import java.lang.reflect.*;
-import java.math.BigDecimal;
+import java.math.*;
 import java.util.*;
 import java.util.function.*;
 import java.util.regex.Pattern;
 import org.eclipse.cyclonedds.core.cdr.CdrReader;
+import org.eclipse.cyclonedds.topic.Unsigned;
 
 /** Compiled DDS SQL WHERE subset. Native predicates only call generated accessors. */
 final class ContentFilter {
@@ -117,6 +118,7 @@ final class ContentFilter {
                 return x -> token; // IDL enumeration literal.
             }
             if (!(current.isPrimitive() || current.isEnum() || CharSequence.class.isAssignableFrom(current) || Number.class.isAssignableFrom(current))) throw invalid("A scalar field is required");
+            boolean unsigned = methods.get(methods.size() - 1).isAnnotationPresent(Unsigned.class);
             return x -> {
                 try {
                     Object value = x;
@@ -124,7 +126,7 @@ final class ContentFilter {
                         value = method.invoke(value);
                         if (value == null) throw new IllegalArgumentException("Filter fields cannot be optional: " + token);
                     }
-                    return value instanceof CharSequence text ? text.toString() : value;
+                    return unsigned ? unsigned(value) : value instanceof CharSequence text ? text.toString() : value;
                 }
                 catch (ReflectiveOperationException e) { throw new IllegalArgumentException("Cannot access filter field", e); }
             };
@@ -144,6 +146,12 @@ final class ContentFilter {
             if (name != null && name.value().equals(member) && method.getParameterCount() == 0) return method;
         }
         return type.getMethod("get_" + member);
+    }
+    private static Object unsigned(Object value) {
+        if (value instanceof Byte n) return Byte.toUnsignedInt(n);
+        if (value instanceof Short n) return Short.toUnsignedInt(n);
+        if (value instanceof Integer n) return Integer.toUnsignedLong(n);
+        return value instanceof Long n && n < 0 ? new BigInteger(Long.toUnsignedString(n)) : value;
     }
     private static String enumName(Enum<?> value) {
         try {
