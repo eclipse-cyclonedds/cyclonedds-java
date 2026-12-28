@@ -61,8 +61,8 @@ sensitive.
 
 * Fields: nested members, and elements of arrays and sequences by a zero-based
   index: ``position.x``, ``path[0].x``, ``grid[1][2]``.
-* Literals: integers (also ``0x1F``), decimals, ``TRUE``, ``FALSE``, strings in single
-  quotes with ``''`` for a quote, enumerators, and ``%n`` parameters.
+* Literals: integers (also ``0x1F``), decimals, ``TRUE``, ``FALSE``, strings, always in
+  single quotes, with ``''`` for a quote, enumerators, and ``%n`` parameters.
 * Comparisons: ``= != <> < <= > >=``, ``BETWEEN``, ``IN``, ``LIKE`` with the wildcards
   ``%`` and ``_``, combined with ``AND``, ``OR``, ``NOT`` and parentheses.
 
