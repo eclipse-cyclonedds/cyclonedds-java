@@ -89,7 +89,11 @@ public final class IdlGenerator {
     private static List<Path> files(Path root) throws IOException {
         if (!Files.exists(root)) return List.of();
         if (!Files.isDirectory(root)) throw new IOException("IDL source directory is not a directory: " + root);
-        try (var paths = Files.walk(root)) { return paths.filter(Files::isRegularFile).sorted().toList(); }
+        // A walk does not descend into a root that is itself a symbolic link.
+        Path real = root.toRealPath();
+        try (var paths = Files.walk(real)) {
+            return paths.filter(Files::isRegularFile).map(path -> root.resolve(real.relativize(path))).sorted().toList();
+        }
     }
     private static String outputHash(Path root) throws IOException {
         MessageDigest digest = Idlc.sha256();

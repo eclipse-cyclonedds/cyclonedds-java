@@ -213,7 +213,7 @@ if(BUILD_TESTING)
     tests/upstream/idl/RecursiveOptionalSequenceSelf.idl
     tests/upstream/idl/RecursiveOptionalTypedefSequenceSelf.idl)
   file(GLOB_RECURSE TEST_SOURCES CONFIGURE_DEPENDS tests/java/*.java)
-  add_jar(java-tests SOURCES ${TEST_SOURCES} INCLUDE_JARS omg-dds-api idl4-java-api org.eclipse.cyclonedds helloworld-java "${hello-types_JAR}" "${test-types_JAR}")
+  add_jar(java-tests SOURCES ${TEST_SOURCES} INCLUDE_JARS omg-dds-api idl4-java-api org.eclipse.cyclonedds idlc-launcher helloworld-java "${hello-types_JAR}" "${test-types_JAR}")
   add_dependencies(java-tests hello-types test-types)
   file(GLOB_RECURSE PORTABLE_TEST_SOURCES CONFIGURE_DEPENDS tests/portable/*.java)
   add_jar(omg-api-tests SOURCES ${PORTABLE_TEST_SOURCES}
@@ -263,6 +263,10 @@ if(BUILD_TESTING)
   endforeach()
   add_test(NAME cdr COMMAND ${Java_JAVA_EXECUTABLE} -ea -cp "${TEST_CP}" org.eclipse.cyclonedds.tests.CdrTest)
   add_test(NAME packed-byte-sequence COMMAND ${Java_JAVA_EXECUTABLE} -ea -cp "${TEST_CP}" org.eclipse.cyclonedds.tests.PackedByteSequenceTest)
+  add_test(NAME idl-generator COMMAND ${Java_JAVA_EXECUTABLE} -ea
+    -cp "${TEST_CP}${CP_SEPARATOR}$<TARGET_PROPERTY:idlc-launcher,JAR_FILE>"
+    org.eclipse.cyclonedds.tests.IdlGeneratorTest "${UNIVERSAL_IDLC_JAR}")
+  set_tests_properties(idl-generator PROPERTIES TIMEOUT 60)
   add_test(NAME cdr-transfer COMMAND ${Java_JAVA_EXECUTABLE} -ea -Xcheck:jni
     "-Djava.library.path=$<TARGET_FILE_DIR:cycloneddsjava>" -cp "${TEST_CP}" org.eclipse.cyclonedds.tests.CdrTransferTest)
   foreach(recursive_case optional-self optional-array optional-external external-union mutual-sequence
