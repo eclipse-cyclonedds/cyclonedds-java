@@ -56,6 +56,42 @@ module Marked {
     };
   };
 };
+module AnnotationValues {
+  @bit_bound(64) bitmask Access { READ, WRITE, @position(63) ADMIN };
+  const Access FULL = READ | WRITE;
+  // Debug builds of the core only accept a constant or a number as the default of a bit mask, not a flag.
+  const Access READ_ONLY = READ;
+  @annotation Policy {
+    // Declarations in an annotation belong to its Java annotation type.
+    bitmask Flag { FAST, SAFE };
+    enum Level { LOW, HIGH };
+    typedef unsigned short Port;
+    const Port BASE = 65535;
+    const string TITLE = "default \"title\"";
+    const Flag BOTH = FAST | SAFE;
+    const Level TOP = HIGH;
+    Access allowed default READ_ONLY;
+    Access granted default FULL;
+    Flag flags default BOTH;
+    unsigned short port_number default BASE;
+    string caption default TITLE;
+    Level priority default HIGH;
+    Access required;
+  };
+  @Policy(required=ADMIN) @final struct Defaults {
+    @Policy(allowed=READ|ADMIN, flags=SAFE, required=FULL, port_number=1) long tagged;
+  };
+};
+@java_mapping(apply_naming_convention=JAVA_NAMING_CONVENTION, promote_integer_width=TRUE, string_type="java.lang.StringBuilder")
+module ANNOTATION_NAMES {
+  @annotation access_policy {
+    bitmask access_flag { can_read, can_write };
+    const unsigned long first_port = 80;
+    access_flag allowed_access default 2;
+    string text default "plain";
+  };
+  @access_policy(allowed_access=can_read|can_write) @final struct tagged_value { long x; };
+};
 @java_mapping(string_type="java.lang.StringBuffer") module Buffered {
   @final struct Text { string value; };
 };

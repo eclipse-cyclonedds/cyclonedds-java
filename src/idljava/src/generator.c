@@ -68,6 +68,7 @@ static uint32_t representations(const void *node) {
 struct escaped_name { char *name; struct escaped_name *next; };
 static struct escaped_name *escaped_names;
 static bool allocation_failed;
+static bool invalid_value;
 static const char *java_name(const char *name) {
   static const char *keywords[] = {"abstract", "assert", "boolean", "break", "byte", "case", "catch", "char", "class", "const", "continue", "default", "do", "double", "else", "enum", "extends", "final", "finally", "float", "for", "goto", "if", "implements", "import", "instanceof", "int", "interface", "long", "native", "new", "package", "private", "protected", "public", "return", "short", "static", "strictfp", "super", "switch", "synchronized", "this", "throw", "throws", "transient", "try", "void", "volatile", "while", "true", "false", "null", "_", "record", "sealed", "permits", "yield", "var", NULL};
   bool needs_escape = strcmp(name, "Constants") == 0 || (strlen(name) >= 8 && strcmp(name + strlen(name) - 8, "Abstract") == 0) || name[0] == '_' || strcmp(name, "serialVersionUID") == 0 || strcmp(name, "java") == 0 || strcmp(name, "org") == 0;
@@ -415,6 +416,17 @@ static void java_string(FILE *out, const char *str) {
   }
   fputc('"', out);
 }
+static uint64_t declared_flags(const idl_bitmask_t *node) {
+  uint64_t flags = 0;
+  for (const idl_bit_value_t *bit = node->bit_values; bit; bit = idl_next(bit)) flags |= UINT64_C(1) << bit->position.value;
+  return flags;
+}
+/* The core accepts any number for a bit mask, but the generated record does not. */
+static uint64_t bitmask_value(const idl_bitmask_t *type, const idl_literal_t *value) {
+  uint64_t undefined = value->value.uint64 & ~declared_flags(type);
+  if (undefined) { fprintf(stderr, "idljava: undefined flags 0x%"PRIx64" in a value of bitmask %s\n", undefined, idl_identifier(type)); invalid_value = true; }
+  return value->value.uint64;
+}
 static void emit_literal(FILE *out, const void *spec, const idl_literal_t *value) {
   const void *type = shape(spec).base;
   /* Annotation member strings have IDL_ANNOTATION_MEMBER parents, which the
@@ -427,7 +439,7 @@ static void emit_literal(FILE *out, const void *spec, const idl_literal_t *value
   }
   if (idl_is_bitmask(type)) {
     char *q = qualified(type, ".", true);
-    fprintf(out, "new %s(0x%"PRIx64"L)", q, value->value.uint64);
+    fprintf(out, "new %s(0x%"PRIx64"L)", q, bitmask_value(type, value));
     free(q); return;
   }
   if (idl_is_enum(type)) {
@@ -623,6 +635,15 @@ static void emit_verbatim(FILE *out, const idl_node_t *node, const char *placeme
     }
   }
 }
+/* A Java annotation element cannot be a record, so a bit mask is its bit pattern there. */
+static void emit_annotation_value(FILE *out, const idl_annotation_member_t *member, const idl_literal_t *value) {
+  const void *spec = member->type_spec;
+  if (idl_type(value) == IDL_TYPEDEF) { /* The core evaluated the value for the typedef instead of its type, and got nothing. */
+    fprintf(stderr, "idljava: the Cyclone DDS core loses the value of annotation member %s because its type is a typedef; declare it with the original type\n", idl_identifier(member->declarator));
+    invalid_value = true;
+  } else if (idl_is_bitmask(resolved(spec))) fprintf(out, "0x%"PRIx64"L", bitmask_value(resolved(spec), value));
+  else emit_literal(out, spec, value);
+}
 static void emit_annotations(FILE *out, const idl_node_t *node) {
   const idl_node_t *saved_context = mapping_context; mapping_context = NULL;
   for (const idl_annotation_appl_t *a = node->annotations; a; a = (const idl_annotation_appl_t *) a->node.next) {
@@ -636,7 +657,7 @@ static void emit_annotations(FILE *out, const idl_node_t *node) {
       }
       first = false;
       fprintf(out, "%s=", mapped_name(arg->member->declarator));
-      emit_literal(out, arg->member->type_spec, arg->const_expr);
+      emit_annotation_value(out, arg->member, arg->const_expr);
     }
     fputs(")\n", out);
   }
@@ -806,9 +827,7 @@ static idl_retcode_t emit_bitmask(FILE *out, const idl_bitmask_t *node) {
   uint16_t bits = node->bit_bound.value;
   if (bits < 1 || bits > 64) return IDL_RETCODE_UNSUPPORTED;
   fprintf(out, "public record %s(long value) implements java.io.Serializable {\n    private static final long serialVersionUID = 1L;\n", name);
-  uint64_t allowed = 0;
-  for (const idl_bit_value_t *bit = node->bit_values; bit; bit = idl_next(bit)) allowed |= UINT64_C(1) << bit->position.value;
-  fprintf(out, "    public %s { if ((value & ~0x%"PRIx64"L) != 0) throw new IllegalArgumentException(\"Undefined bitmask flag\"); }\n", name, allowed);
+  fprintf(out, "    public %s { if ((value & ~0x%"PRIx64"L) != 0) throw new IllegalArgumentException(\"Undefined bitmask flag\"); }\n", name, declared_flags(node));
   for (const idl_bit_value_t *bit = node->bit_values; bit; bit = idl_next(bit)) {
     const char *constant = mapped_name(bit);
     if (strcmp(constant, "value") == 0 || strcmp(constant, "serialVersionUID") == 0) {
@@ -1048,20 +1067,50 @@ static idl_retcode_t emit_union(FILE *out, const idl_pstate_t *pstate, const idl
   free(dds_name); free(blobs.typeinfo); free(blobs.typemap); return IDL_RETCODE_OK;
 }
 
+/* Java has separate namespaces for the methods, fields and types of an annotation. */
+static int annotation_namespace(const idl_node_t *def) {
+  return idl_is_annotation_member(def) ? 0 : idl_is_const(def) ? 1 : 2;
+}
+static const char *annotation_name(const idl_node_t *def) {
+  return idl_is_annotation_member(def) ? mapped_name(((const idl_annotation_member_t *) def)->declarator) : mapped_name(def);
+}
+static bool unique_annotation_names(const idl_annotation_t *node) {
+  for (const idl_node_t *a = node->definitions; a; a = a->next) {
+    if (idl_is_typedef(a)) continue;
+    bool unique = annotation_namespace(a) != 2 || strcmp(annotation_name(a), mapped_name(node)) != 0;
+    for (const idl_node_t *b = a->next; b && unique; b = b->next)
+      unique = idl_is_typedef(b) || annotation_namespace(a) != annotation_namespace(b) || strcmp(annotation_name(a), annotation_name(b)) != 0;
+    if (!unique) { fprintf(stderr, "idljava: naming collision of %s in annotation %s\n", annotation_name(a), idl_identifier(node)); return false; }
+  }
+  return true;
+}
 static idl_retcode_t emit_annotation(FILE *out, const idl_annotation_t *node) {
   mapping_context = NULL;
+  if (!unique_annotation_names(node)) return IDL_RETCODE_SEMANTIC_ERROR;
   const char *name = mapped_name(node);
   fprintf(out, "@java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)\n@java.lang.annotation.Target({java.lang.annotation.ElementType.TYPE, java.lang.annotation.ElementType.FIELD, java.lang.annotation.ElementType.METHOD, java.lang.annotation.ElementType.PACKAGE})\n@java.lang.annotation.Repeatable(%sGroup.class)\npublic @interface %s {\n", name, name);
   for (const idl_node_t *def = node->definitions; def; def = def->next) {
-    if (idl_is_enum(def)) { idl_retcode_t rc = emit_enum(out, (const idl_enum_t *) def); if (rc != IDL_RETCODE_OK) return rc; continue; }
+    if (idl_is_typedef(def)) continue; /* aliases resolve to their Java target type */
+    if (idl_is_enum(def) || idl_is_bitmask(def)) {
+      idl_retcode_t rc = idl_is_enum(def) ? emit_enum(out, (const idl_enum_t *) def) : emit_bitmask(out, (const idl_bitmask_t *) def);
+      if (rc != IDL_RETCODE_OK) return rc;
+      continue;
+    }
+    if (idl_is_const(def)) {
+      const idl_const_t *value = (const idl_const_t *) def;
+      fputs("    ", out); emit_type(out, value->type_spec);
+      fprintf(out, " %s = ", mapped_name(def)); emit_literal(out, value->type_spec, value->const_expr); fputs(";\n", out);
+      continue;
+    }
     if (!idl_is_annotation_member(def)) { fprintf(stderr, "idljava: unsupported annotation definition\n"); return IDL_RETCODE_UNSUPPORTED; }
     const idl_annotation_member_t *m = (const idl_annotation_member_t *) def;
     const void *type = resolved(m->type_spec);
-    if (!primitive(type, false) && !idl_is_enum(type)) {
-      fprintf(stderr, "idljava: annotation members require scalar, enum or string types\n"); return IDL_RETCODE_UNSUPPORTED;
+    if (!primitive(type, false) && !idl_is_enum(type) && !idl_is_bitmask(type)) {
+      fprintf(stderr, "idljava: annotation member %s requires a scalar, string, enum or bitmask type\n", idl_identifier(m->declarator)); return IDL_RETCODE_UNSUPPORTED;
     }
-    fputs("    ", out); emit_type(out, type); fprintf(out, " %s()", mapped_name(m->declarator));
-    if (m->const_expr) { fputs(" default ", out); emit_literal(out, type, m->const_expr); }
+    fputs("    ", out); if (idl_is_bitmask(type)) fputs("long", out); else emit_type(out, type);
+    fprintf(out, " %s()", mapped_name(m->declarator));
+    if (m->const_expr) { fputs(" default ", out); emit_annotation_value(out, m, m->const_expr); }
     fputs(";\n", out);
   }
   fprintf(out, "    @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)\n    @java.lang.annotation.Target({java.lang.annotation.ElementType.TYPE, java.lang.annotation.ElementType.FIELD, java.lang.annotation.ElementType.METHOD, java.lang.annotation.ElementType.PACKAGE})\n    public @interface $Repeat { %s[] value(); }\n}\n", name);
@@ -1163,6 +1212,7 @@ static idl_retcode_t emit_constants(const idl_pstate_t *pstate, const idlc_gener
         }
         fputs("}\n", out); bool failed = ferror(out) != 0; if (fclose(out) != 0) failed = true;
         if (failed) rc = IDL_RETCODE_NO_ACCESS;
+        else if (invalid_value) { rc = IDL_RETCODE_SEMANTIC_ERROR; remove(file); }
       }
     }
     free(file); free(pkg); free(path); if (rc != IDL_RETCODE_OK) return rc;
@@ -1194,6 +1244,7 @@ static idl_retcode_t emit_nodes(const idl_pstate_t *pstate, const idlc_generator
           else { emit_header(package, pstate, node, file); emit_annotations(package, node); fprintf(package, "package %s;\n", pkg);
             bool failed = ferror(package) != 0; if (fclose(package) != 0) failed = true;
             if (failed) result = IDL_RETCODE_NO_ACCESS;
+            else if (invalid_value) { result = IDL_RETCODE_SEMANTIC_ERROR; remove(file); }
           }
         }
         free(file); free(path); free(pkg); if (result != IDL_RETCODE_OK) return result;
@@ -1232,7 +1283,7 @@ static idl_retcode_t emit_nodes(const idl_pstate_t *pstate, const idlc_generator
     emit_verbatim(out, node, "END_FILE");
     bool write_error = ferror(out) != 0;
     if (fclose(out) != 0) write_error = true;
-    if (write_error && rc == IDL_RETCODE_OK) rc = IDL_RETCODE_NO_ACCESS;
+    if (rc == IDL_RETCODE_OK && (write_error || invalid_value)) rc = write_error ? IDL_RETCODE_NO_ACCESS : IDL_RETCODE_SEMANTIC_ERROR;
     if (rc != IDL_RETCODE_OK) remove(filename);
     if (rc == IDL_RETCODE_OK && (idl_mask(node) & IDL_ANNOTATION)) {
       char *groupfile = malloc(strlen(filename) + 6);
@@ -1265,7 +1316,7 @@ idl_retcode_t generate(const idl_pstate_t *pstate, const idlc_generator_config_t
     fprintf(stderr, "idljava: XTypes type information is required; do not pass -t\n");
     return IDL_RETCODE_UNSUPPORTED;
   }
-  allocation_failed = false;
+  allocation_failed = invalid_value = false;
   idl_retcode_t rc = unique_names(pstate->root) ? emit_nodes(pstate, config, pstate->root) : IDL_RETCODE_SEMANTIC_ERROR;
   while (escaped_names) {
     struct escaped_name *entry = escaped_names;

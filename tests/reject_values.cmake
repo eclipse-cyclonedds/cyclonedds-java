@@ -1,0 +1,46 @@
+# Copyright(c) 2026 Sven Trittler
+#
+# This program and the accompanying materials are made available under the
+# terms of the Eclipse Public License v. 2.0 which is available at
+# http://www.eclipse.org/legal/epl-2.0, or the Eclipse Distribution License
+# v. 1.0 which is available at
+# http://www.eclipse.org/org/documents/edl-v10.php.
+#
+# SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
+
+# Each schema must fail with its diagnostic, without leaving the Java class that has the error.
+function(reject name class schema diagnostic)
+  file(REMOVE_RECURSE "${OUTPUT}/${name}")
+  file(MAKE_DIRECTORY "${OUTPUT}/${name}")
+  file(WRITE "${OUTPUT}/${name}.idl" "${schema}\n")
+  execute_process(COMMAND "${IDLC}" -l "${BACKEND}" -o "${OUTPUT}/${name}" "${OUTPUT}/${name}.idl"
+    RESULT_VARIABLE result ERROR_VARIABLE error)
+  string(FIND "${error}" "${diagnostic}" position)
+  if(result EQUAL 0 OR position EQUAL -1)
+    message(FATAL_ERROR "Expected '${diagnostic}' for ${name}, got ${result}: ${error}")
+  endif()
+  if(EXISTS "${OUTPUT}/${name}/${class}.java")
+    message(FATAL_ERROR "Backend left an invalid generated Java class for ${name}")
+  endif()
+endfunction()
+
+set(TYPE "requires a scalar, string, enum or bitmask type")
+reject(AnyMember M/Tag "module M { @annotation Tag { any value; }; };" "annotation member value ${TYPE}")
+reject(ArrayMember M/Tag "module M { typedef long Pair[2]; @annotation Tag { Pair value; }; };" "annotation member value ${TYPE}")
+reject(MemberNames m/Tag "@java_mapping(apply_naming_convention=JAVA_NAMING_CONVENTION) module M { @annotation Tag { long my_value; long myValue; }; };"
+  "naming collision of myValue in annotation Tag")
+reject(NestedName m/MyTag "@java_mapping(apply_naming_convention=JAVA_NAMING_CONVENTION) module M { @annotation my_tag { enum MyTag { ONE }; }; };"
+  "naming collision of MyTag in annotation my_tag")
+
+set(FLAGS "bitmask Flag { FIRST, SECOND }; @annotation Tag { Flag value; };")
+reject(FlagDefault M/Mark "module M { ${FLAGS} @annotation Mark { Flag value default 5; }; };" "undefined flags 0x4 in a value of bitmask Flag")
+reject(FlagValue M/Item "module M { ${FLAGS} @final struct Item { @Tag(8) long x; }; };" "undefined flags 0x8 in a value of bitmask Flag")
+reject(FlagMember M/Item "module M { ${FLAGS} @final struct Item { @default(4) Flag x; }; };" "undefined flags 0x4 in a value of bitmask Flag")
+reject(FlagConstant M/Constants "module M { ${FLAGS} const Flag VALUE = 4; };" "undefined flags 0x4 in a value of bitmask Flag")
+reject(FlagPackage M/N/package-info "module M { ${FLAGS} @Tag(4) module N { @final struct Item { long x; }; }; };" "undefined flags 0x4 in a value of bitmask Flag")
+
+# Limits of the core.
+reject(SequenceMember M/Tag "module M { @annotation Tag { sequence<long> value; }; };" "syntax error")
+reject(StructMember M/Tag "module M { @final struct Pair { long a; }; @annotation Tag { Pair value; }; };" "does not resolve to a valid constant type")
+reject(TypedefDefault M/Tag "module M { typedef string Text; @annotation Tag { Text value default \"text\"; }; };" "loses the value of annotation member value")
+reject(TypedefValue M/Item "module M { typedef long Number; @annotation Tag { Number value; }; @final struct Item { @Tag(5) long x; }; };" "loses the value of annotation member value")
