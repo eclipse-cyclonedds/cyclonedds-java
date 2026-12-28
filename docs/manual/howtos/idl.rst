@@ -191,6 +191,8 @@ The backend supports the following annotations for its implemented type mappings
   framing and Java member representations.
 * ``@key`` and ``@must_understand`` control keys and mutable member handling.
 * ``@default``, ``@default_literal`` and ``@value`` determine defaults and enum values.
+  The core loses a ``@default`` value if the type of the member is a typedef. The
+  generator reports this as an error; use the original type for such a member.
 * ``@min``, ``@max`` and ``@range`` validate setters, including unsigned storage
   patterns. A bound that does not fit in a ``float`` or ``double`` member is
   rejected. ``@unit`` has no Java representation change.
