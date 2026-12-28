@@ -56,13 +56,41 @@ condition; it does not change a separately configured selector's expression.
 A condition only signals availability; use a selector with the intended query to
 read or take the matching data.
 
-The implemented SQL WHERE subset supports scalar/nested field paths,
-``= != <> < <= > >=``, parentheses, ``AND``, ``OR``, ``NOT``, ``BETWEEN``,
-``IN`` and ``LIKE`` (``%`` and ``_`` wildcards), quoted strings with doubled-quote
-escaping, numeric/boolean/enumeration literals and ``%n`` parameters.
-Unknown fields, unsupported syntax, missing parameters and incompatible operand
-types fail before installing a filter. Arithmetic, SQL functions and collection
-indexing are not implemented.
+Conditions follow the DDS SQL subset. Keywords and function names are not case
+sensitive.
+
+* Fields: nested members, and elements of arrays and sequences by a zero-based
+  index: ``position.x``, ``path[0].x``, ``grid[1][2]``.
+* Literals: integers (also ``0x1F``), decimals, ``TRUE``, ``FALSE``, strings in single
+  quotes with ``''`` for a quote, enumerators, and ``%n`` parameters.
+* Comparisons: ``= != <> < <= > >=``, ``BETWEEN``, ``IN``, ``LIKE`` with the wildcards
+  ``%`` and ``_``, combined with ``AND``, ``OR``, ``NOT`` and parentheses.
+
+Enumerations compare by their IDL value, with enumerators of their own type or with
+integers.
+
+The following SQL is an extension. Other DDS implementations may not accept it:
+
+* ``+ - * /`` between numbers. Integers are exact and do not overflow, and dividing
+  two integers drops the fraction: use ``id / 2.0`` to keep it.
+* ``ABS(n)``, ``MOD(a, b)`` for integers, ``UPPER(s)``, ``LOWER(s)``, ``CHAR_LENGTH(s)`` and
+  ``CARDINALITY(c)``, the number of elements in an array or a sequence.
+* ``IS NULL`` and ``IS NOT NULL``, ``LIKE ... ESCAPE '!'``, and boolean fields as conditions.
+
+.. code-block:: sql
+
+   CARDINALITY(path) > 0 AND path[0].x * 2 >= %0 AND label NOT LIKE 'test!_%' ESCAPE '!'
+
+Some values can be missing from a sample: an absent optional member, a union member
+that is not selected, an element past the end of a sequence, and the result of a
+division by zero. These are ``NULL``. A comparison with ``NULL`` is neither true nor
+false, so the sample does not match, not even with ``NOT``. Test for it with
+``IS NULL``.
+
+Unknown fields and enumerators, unsupported syntax, missing parameters and
+incompatible operand types fail before a filter is installed. ``ORDER BY`` is not
+supported. An index past the end of a fixed-size array is not detected; it is
+``NULL``.
 
 Unsigned fields, including ``octet``, compare by their unsigned value even though
 the Java accessor returns a signed type: an ``unsigned long`` holding 3000000000

@@ -83,7 +83,7 @@ DDS-Java implementation coverage
      - Registration has no wire-visible timestamp; full per-policy incompatibility counts are unavailable
    * - Reader
      - Read/take, bounded batches, list and iterator forms, reusable selectors, sample/view/instance state filters, per-instance selection, next-sample mutation of provider samples, read/query conditions, next-instance traversal, SQL content selection, key-value reconstruction, historical-data waits, matched handles, sample metadata
-     - Complete DDS SQL grammar
+     - ``ORDER BY`` in queries
    * - Samples
      - Data, sample/view/instance states, source time, instance/publication handles, generation counters and ranks, clone
      - Complete cross-implementation serialization behavior

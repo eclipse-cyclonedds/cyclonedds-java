@@ -14,7 +14,7 @@ package org.eclipse.cyclonedds.topic;
 
 import java.lang.annotation.*;
 
-/** Marks an accessor whose signed Java type stores the bits of an unsigned IDL integer. SQL filters compare its unsigned value. */
+/** Marks an accessor whose signed Java type or element type stores the bits of an unsigned IDL integer. SQL filters use the unsigned value. */
 @Retention(RetentionPolicy.RUNTIME)
 @Target(ElementType.METHOD)
 public @interface Unsigned {}
