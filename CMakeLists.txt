@@ -204,7 +204,7 @@ if(BUILD_TESTING)
       set_tests_properties(maven-consumer PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
     endif()
   endif()
-  idljava_generate(TARGET test-types FILES tests/idl/Types.idl tests/idl/Parity.idl tests/idl/Naming.idl tests/idl/Annotations.idl
+  idljava_generate(TARGET test-types FILES tests/idl/Types.idl tests/idl/Parity.idl tests/idl/Naming.idl tests/idl/Annotations.idl tests/idl/Literals.idl
     tests/upstream/idl/RecursiveExternalUnionCase.idl
     tests/upstream/idl/RecursiveMutualSequence.idl
     tests/upstream/idl/RecursiveOptionalArraySelf.idl
@@ -336,6 +336,11 @@ if(BUILD_TESTING)
       -cp "${CMAKE_CURRENT_BINARY_DIR}/omg-api-tests.jar${CP_SEPARATOR}${TEST_CP}" "org.eclipse.cyclonedds.tests.Omg${operation_test}Test")
     set_tests_properties("omg-${operation_name}" PROPERTIES TIMEOUT 40)
   endforeach()
+  add_test(NAME idl-literals COMMAND ${Java_JAVA_EXECUTABLE} -ea -Xcheck:jni
+    "-Dorg.omg.dds.serviceClassName=org.eclipse.cyclonedds.omg.CycloneServiceEnvironment"
+    "-Djava.library.path=$<TARGET_FILE_DIR:cycloneddsjava>" -cp "${TEST_CP}"
+    org.eclipse.cyclonedds.tests.LiteralTest)
+  set_tests_properties(idl-literals PROPERTIES TIMEOUT 40)
   add_test(NAME async-listeners COMMAND ${Java_JAVA_EXECUTABLE} -ea -Xcheck:jni
     "-Djava.library.path=$<TARGET_FILE_DIR:cycloneddsjava>" -cp "${TEST_CP}"
     org.eclipse.cyclonedds.tests.AsyncParityTest)

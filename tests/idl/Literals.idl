@@ -1,0 +1,76 @@
+/*
+ * Copyright(c) 2026 Sven Trittler
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License v. 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0, or the Eclipse Distribution License
+ * v. 1.0 which is available at
+ * http://www.eclipse.org/org/documents/edl-v10.php.
+ *
+ * SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
+*/
+
+// Literals of every scalar type: defaults, range bounds, labels and constants.
+// Bounds deliberately use literals whose own type differs from the member type.
+module Literals {
+  @bit_bound(8) bitmask Permissions { @position(0) READ, @position(1) WRITE, @position(7) ADMIN };
+  enum Level { LOW, @default_literal MEDIUM, HIGH };
+  @final struct Ranges {
+    @default(200) @min(100) @max(250) octet tiny;
+    @default(-5) @min(-10) @max(10) int8 tiny_signed;
+    @default(40000) @min(33000) @max(65000) unsigned short small;
+    @default(-300) @range(min=-400, max=-200) short small_signed;
+    @default(3000000000) @min(2500000000) @max(4000000000) unsigned long medium;
+    @default(-7) @min(-8) @max(-6) long medium_signed;
+    @default(18446744073709551610) @min(18446744073709551600) @max(18446744073709551614) unsigned long long big;
+    @default(-3) @min(-4) @max(6000000000) long long big_signed;
+    @default(1.5) @min(0.5) @max(2.5) float ratio;
+    @default(2) @range(min=1, max=3) float whole_ratio;
+    @default(-1.5) @min(-2.5) @max(-0.5) double precise;
+    @default(-2) @min(-3) @max(-1) double whole_precise;
+    @optional @min(1) @max(3) long maybe;
+    @external @default(2) @min(1) @max(3) long boxed;
+    @default('x') char letter;
+    @default(TRUE) boolean flag;
+    @default("tab\tquote\"slash\\") string text;
+    Level level;
+  };
+  @final union Limited switch (char) {
+    case 'a': @min(-1) @max(9) long long number;
+    case 'b': @min(-0.25) @max(1) float ratio;
+    default: string<4> text;
+  };
+  @final union ByLevel switch (Level) { case LOW: long low; case HIGH: string high; default: octet other; };
+  @final union ByUnsigned switch (unsigned short) { case 65535: long number; default: string text; };
+  @final union ByWide switch (unsigned long long) { case 18446744073709551615: long number; default: string text; };
+  @final struct Corner { @key long x; long ignored; };
+  @final union Selector switch (@key long) { case 1: long number; default: string text; };
+  @final struct Keys {
+    @key Corner corners[2];
+    @key Selector selector;
+    @key Level level;
+    @key Permissions permissions;
+    string text;
+  };
+  @final struct ExternalKey { @key @external Corner linked; string text; };
+  const Level FAVOURITE = HIGH;
+  const Permissions EVERYTHING = READ | WRITE | ADMIN;
+  const octet MASK = 0xf0;
+  const char MARK = 'q';
+  const unsigned long long HUGE_VALUE = 18446744073709551615;
+  const long long NEGATIVE = -5;
+  const float HALF = 0.5;
+  const double WHOLE = 3;
+  const string GREETING = "hi \"there\"";
+};
+@java_mapping(apply_naming_convention=JAVA_NAMING_CONVENTION, promote_integer_width=TRUE)
+module LITERALS_MAPPED {
+  @final struct wide_ranges {
+    @default(200) @min(100) @max(250) uint8 tiny_value;
+    @default(40000) @min(33000) @max(65000) unsigned short small_value;
+    @default(3000000000) @min(2500000000) @max(4000000000) unsigned long medium_value;
+    @default(18446744073709551610) @min(18446744073709551600) @max(18446744073709551614) unsigned long long big_value;
+  };
+  @final union named_choice switch (uint8) { case 200: @min(1) unsigned long first_number; case 3: string class; default: long discriminator; };
+  const unsigned long long huge_value = 18446744073709551615;
+};

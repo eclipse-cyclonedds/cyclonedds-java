@@ -462,9 +462,42 @@ static void emit_unsigned_check(FILE *out, const void *spec) {
     default: break;
   }
 }
-static void emit_range_check(FILE *out, const void *spec, const idl_literal_t *bound, bool minimum) {
-  if (!bound) return;
+/* The core keeps range bounds in the type of the literal, not of the member, and has
+   already checked that integer bounds fit an integer member. */
+static idl_literal_t member_bound(const void *type, const idl_literal_t *bound) {
+  idl_literal_t result = *bound;
+  bool is_signed = false;
+  int64_t s = 0; uint64_t u = 0; double d = 0;
+  switch (idl_type(bound)) {
+    case IDL_INT8: is_signed = true; s = bound->value.int8; break;
+    case IDL_SHORT: case IDL_INT16: is_signed = true; s = bound->value.int16; break;
+    case IDL_LONG: case IDL_INT32: is_signed = true; s = bound->value.int32; break;
+    case IDL_LLONG: case IDL_INT64: is_signed = true; s = bound->value.int64; break;
+    case IDL_OCTET: case IDL_UINT8: u = bound->value.uint8; break;
+    case IDL_USHORT: case IDL_UINT16: u = bound->value.uint16; break;
+    case IDL_ULONG: case IDL_UINT32: u = bound->value.uint32; break;
+    case IDL_ULLONG: case IDL_UINT64: u = bound->value.uint64; break;
+    case IDL_FLOAT: d = bound->value.flt; break;
+    case IDL_DOUBLE: d = bound->value.dbl; break;
+    case IDL_LDOUBLE: d = (double) bound->value.ldbl; break;
+    default: return result;
+  }
+  if (is_signed) { u = (uint64_t) s; d = (double) s; }
+  else if (!(idl_type(bound) & IDL_FLOATING_PT_TYPE)) d = (double) u;
+  switch (idl_type(type)) {
+    case IDL_INT8: case IDL_OCTET: case IDL_UINT8: result.value.uint8 = (uint8_t) u; break;
+    case IDL_SHORT: case IDL_INT16: case IDL_USHORT: case IDL_UINT16: result.value.uint16 = (uint16_t) u; break;
+    case IDL_LONG: case IDL_INT32: case IDL_ULONG: case IDL_UINT32: result.value.uint32 = (uint32_t) u; break;
+    case IDL_FLOAT: result.value.flt = (float) d; break;
+    case IDL_DOUBLE: result.value.dbl = d; break;
+    default: result.value.uint64 = u; break;
+  }
+  return result;
+}
+static void emit_range_check(FILE *out, const void *spec, const idl_literal_t *literal, bool minimum) {
+  if (!literal) return;
   const void *type = shape(spec).base;
+  const idl_literal_t converted = member_bound(type, literal), *bound = &converted;
   const char *method = NULL;
   if (!promote_width()) switch (idl_type(type)) {
     case IDL_OCTET: case IDL_UINT8: method = "java.lang.Byte.toUnsignedInt"; break;
