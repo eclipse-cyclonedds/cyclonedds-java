@@ -25,6 +25,22 @@ endif()
 # Branch CI follows core master; its version can differ from the Java artifact.
 # The binding uses CDR, collector and IDL APIs introduced in core 11.1.
 find_package(CycloneDDS 11.1 REQUIRED)
+
+# Newer cores derive RTPS key hashes from XCDR2 for samples in either representation; core
+# 11.1.1 uses the sample's own. The version does not tell them apart, but this function does.
+include(CheckCSourceCompiles)
+set(CMAKE_REQUIRED_LIBRARIES CycloneDDS::ddsc)
+set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+check_c_source_compiles("#include <dds/dds.h>
+#include <dds/cdr/dds_cdrstream.h>
+const void *probe(void);
+const void *probe(void) { return (const void *) &dds_stream_read_keyhash; }" CYCLONEDDS_KEYHASH_ALWAYS_XCDR2)
+unset(CMAKE_TRY_COMPILE_TARGET_TYPE)
+unset(CMAKE_REQUIRED_LIBRARIES)
+if(CYCLONEDDS_KEYHASH_ALWAYS_XCDR2)
+  add_compile_definitions(CYCLONEDDS_KEYHASH_ALWAYS_XCDR2)
+endif()
+
 if(BUILD_NATIVE_ONLY)
   include(GNUInstallDirs)
   add_subdirectory(src/jni)
