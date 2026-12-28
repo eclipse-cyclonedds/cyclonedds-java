@@ -1,0 +1,33 @@
+/*
+ * Copyright(c) 2026 Sven Trittler
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License v. 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0, or the Eclipse Distribution License
+ * v. 1.0 which is available at
+ * http://www.eclipse.org/org/documents/edl-v10.php.
+ *
+ * SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
+*/
+
+/* Key layouts around the 16-byte key-hash limit, for comparison with the core. */
+module KeyHash {
+  @final struct Small { @key long a; long value; };
+  /* 16 bytes with XCDR1 alignment, 12 with XCDR2. */
+  @final struct Padded { @key long a; @key long long b; long value; };
+  /* 20 bytes with XCDR1 alignment, 16 with XCDR2. */
+  @final struct Boundary { @key long a; @key long long b; @key long c; long value; };
+  @final struct Exact { @key long long a; @key long long b; long value; };
+  @final struct Large { @key long long a; @key long long b; @key long c; long value; };
+  @final struct ShortText { @key string<4> a; long value; };
+  @final struct Text { @key string a; long value; };
+  @final struct Mixed { @key octet a; @key short b; @key long c; @key octet d; long value; };
+  @appendable struct Appendable { @key long a; @key long b; long value; };
+  @appendable struct AppendableSmall { @key long a; long value; };
+  @appendable struct AppendableWide { @key long a; @key long b; @key long c; @key long d; long value; };
+  /* The key-hash form is 16 bytes; the key sample is larger because of member headers. */
+  @mutable struct Mutable { @key @id(1) long a; @key @id(2) long b; @key @id(3) long c; @key @id(4) long d; @id(5) long value; };
+  @mutable struct MutableSmall { @key @id(1) long a; @id(5) long value; };
+  @mutable struct MutableText { @key @id(1) string a; @id(5) long value; };
+  @final struct Keyless { long value; };
+};
