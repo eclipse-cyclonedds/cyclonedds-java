@@ -455,7 +455,7 @@ static void emit_literal(FILE *out, const void *spec, const idl_literal_t *value
 /* Without width promotion an unsigned integer is indistinguishable from a signed one in Java. */
 static void emit_unsigned_marker(FILE *out, const void *spec) {
   struct array_shape a = shape(spec);
-  if (a.count) return;
+  while (idl_is_sequence(a.base)) a = shape(((const idl_sequence_t *) a.base)->type_spec);
   switch (idl_type(a.base)) {
     case IDL_OCTET: break; /* never promoted */
     case IDL_UINT8: case IDL_USHORT: case IDL_UINT16: case IDL_ULONG: case IDL_UINT32: case IDL_ULLONG: case IDL_UINT64:
