@@ -263,7 +263,7 @@ if(BUILD_TESTING)
   endforeach()
   add_test(NAME cdr COMMAND ${Java_JAVA_EXECUTABLE} -ea -cp "${TEST_CP}" org.eclipse.cyclonedds.tests.CdrTest)
   add_test(NAME packed-byte-sequence COMMAND ${Java_JAVA_EXECUTABLE} -ea -cp "${TEST_CP}" org.eclipse.cyclonedds.tests.PackedByteSequenceTest)
-  foreach(provider_test ContentFilter)
+  foreach(provider_test ContentFilter ValueSemantics)
     string(TOLOWER "${provider_test}" provider_name)
     add_test(NAME "omg-${provider_name}" COMMAND ${Java_JAVA_EXECUTABLE} -ea
       "-Dorg.omg.dds.serviceClassName=org.eclipse.cyclonedds.omg.CycloneServiceEnvironment"

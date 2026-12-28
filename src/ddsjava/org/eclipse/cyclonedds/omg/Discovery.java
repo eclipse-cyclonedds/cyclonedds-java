@@ -67,8 +67,11 @@ final class Discovery {
         values.put("getTopicName", data.topicName() == null ? "" : data.topicName());
         values.put("getTypeName", data.typeName() == null ? "" : data.typeName());
         values.put("getEquivalentTypeName", List.of()); values.put("getBaseTypeName", List.of());
+        // Each interface has only some of these getters; other values would distinguish a snapshot from its copies.
+        Method[] getters = TYPES.get(data.kind()-1).getMethods();
+        values.keySet().retainAll(Arrays.stream(getters).map(Method::getName).toList());
         Map<Class<?>, QosPolicy> policies = policies(env, data.qos());
-        for (Method method : TYPES.get(data.kind()-1).getMethods()) if (QosPolicy.class.isAssignableFrom(method.getReturnType())) {
+        for (Method method : getters) if (QosPolicy.class.isAssignableFrom(method.getReturnType())) {
             Class<?> api = method.getReturnType(); QosPolicy policy = policies.get(api);
             if (policy == null) policy = api == Reliability.class ? new Policies.Factory(env).Reliability()
                 : api == History.class ? new Policies.Factory(env).History() : (QosPolicy)ExtraPolicies.create(env, api);
