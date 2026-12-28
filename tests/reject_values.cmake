@@ -15,8 +15,7 @@ function(reject name class schema diagnostic)
   file(WRITE "${OUTPUT}/${name}.idl" "${schema}\n")
   execute_process(COMMAND "${IDLC}" -l "${BACKEND}" -o "${OUTPUT}/${name}" "${OUTPUT}/${name}.idl"
     RESULT_VARIABLE result ERROR_VARIABLE error)
-  string(FIND "${error}" "${diagnostic}" position)
-  if(result EQUAL 0 OR position EQUAL -1)
+  if(result EQUAL 0 OR NOT error MATCHES "${diagnostic}")
     message(FATAL_ERROR "Expected '${diagnostic}' for ${name}, got ${result}: ${error}")
   endif()
   if(EXISTS "${OUTPUT}/${name}/${class}.java")
@@ -39,8 +38,10 @@ reject(FlagMember M/Item "module M { ${FLAGS} @final struct Item { @default(4) F
 reject(FlagConstant M/Constants "module M { ${FLAGS} const Flag VALUE = 4; };" "undefined flags 0x4 in a value of bitmask Flag")
 reject(FlagPackage M/N/package-info "module M { ${FLAGS} @Tag(4) module N { @final struct Item { long x; }; }; };" "undefined flags 0x4 in a value of bitmask Flag")
 
-# Limits of the core.
+# Limits of the core. A debug build of the core stops at an assertion for TypedefValue.
 reject(SequenceMember M/Tag "module M { @annotation Tag { sequence<long> value; }; };" "syntax error")
 reject(StructMember M/Tag "module M { @final struct Pair { long a; }; @annotation Tag { Pair value; }; };" "does not resolve to a valid constant type")
-reject(TypedefDefault M/Tag "module M { typedef string Text; @annotation Tag { Text value default \"text\"; }; };" "loses the value of annotation member value")
-reject(TypedefValue M/Item "module M { typedef long Number; @annotation Tag { Number value; }; @final struct Item { @Tag(5) long x; }; };" "loses the value of annotation member value")
+reject(TypedefDefault M/Tag "module M { typedef string Text; @annotation Tag { Text value default \"text\"; }; };" "loses the value of value")
+reject(TypedefValue M/Item "module M { typedef long Number; @annotation Tag { Number value; }; @final struct Item { @Tag(5) long x; }; };" "loses the value of value|Assertion")
+reject(NumberDefault M/Item "module M { typedef long Number; @final struct Item { @default(5) Number x; }; };" "loses the value of x")
+reject(TextDefault M/Item "module M { typedef string Text; @final struct Item { @default(\"text\") Text x; }; };" "loses the value of x")

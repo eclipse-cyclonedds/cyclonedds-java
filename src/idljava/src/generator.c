@@ -635,13 +635,17 @@ static void emit_verbatim(FILE *out, const idl_node_t *node, const char *placeme
     }
   }
 }
+/* The core evaluates a value for the typedef instead of its type, which gives zero or a null string. */
+static bool lost_value(const idl_declarator_t *declarator, const idl_literal_t *value) {
+  if (idl_type(value) != IDL_TYPEDEF) return false;
+  fprintf(stderr, "idljava: the Cyclone DDS core loses the value of %s because its type is a typedef; declare it with the original type\n", idl_identifier(declarator));
+  return invalid_value = true;
+}
 /* A Java annotation element cannot be a record, so a bit mask is its bit pattern there. */
 static void emit_annotation_value(FILE *out, const idl_annotation_member_t *member, const idl_literal_t *value) {
   const void *spec = member->type_spec;
-  if (idl_type(value) == IDL_TYPEDEF) { /* The core evaluated the value for the typedef instead of its type, and got nothing. */
-    fprintf(stderr, "idljava: the Cyclone DDS core loses the value of annotation member %s because its type is a typedef; declare it with the original type\n", idl_identifier(member->declarator));
-    invalid_value = true;
-  } else if (idl_is_bitmask(resolved(spec))) fprintf(out, "0x%"PRIx64"L", bitmask_value(resolved(spec), value));
+  if (lost_value(member->declarator, value)) return;
+  if (idl_is_bitmask(resolved(spec))) fprintf(out, "0x%"PRIx64"L", bitmask_value(resolved(spec), value));
   else emit_literal(out, spec, value);
 }
 static void emit_annotations(FILE *out, const idl_node_t *node) {
@@ -665,7 +669,7 @@ static void emit_annotations(FILE *out, const idl_node_t *node) {
 }
 static void member_default(FILE *out, const idl_member_t *m, const idl_declarator_t *d) {
   if (m->optional.value) fputs("null", out);
-  else if (m->value.value) emit_literal(out, member_spec(m, d), m->value.value);
+  else if (m->value.value) { if (!lost_value(d, m->value.value)) emit_literal(out, member_spec(m, d), m->value.value); }
   else if (m->external.value && (idl_is_struct(shape(member_spec(m, d)).base) || idl_is_union(shape(member_spec(m, d)).base))) fputs("null", out);
   else emit_default(out, member_spec(m, d));
 }
