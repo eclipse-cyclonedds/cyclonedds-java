@@ -179,12 +179,16 @@ public final class ContentFilterTest {
     }
     private static void conditions() {
         var value = telemetry();
-        for (String expression : List.of("active", "NOT NOT active", "active AND id = 20", "(id = 20) = TRUE", "TRUE", "((id)) = ((20))", "(id = 1 OR active) AND NOT (id = 1)", "'GREEN' = color", "%0 = color",
+        for (String expression : List.of("active", "NOT NOT active", "active AND id = 20", "(id = 20) = TRUE", "TRUE", "((id)) = ((20))", "(id = 1 OR active) AND NOT (id = 1)", "'GREEN' = color", "GREEN = color", "RED < color", "%0 = color",
                 "color = 1", "color > 0", "color > RED", "color < BLUE", "color BETWEEN RED AND BLUE", "color IN (RED, GREEN)", "color NOT IN (0, 2)", "color = color")) check(true, value, expression, "GREEN");
         for (String expression : List.of("NOT active", "FALSE", "color = BLUE", "color < 'GREEN'", "color >= 2")) check(false, value, expression);
         rejects(Telemetry.class, "Unknown enumerator", "color = PURPLE"); rejects(Telemetry.class, "Unknown enumerator", "color IN (RED, 'PURPLE')"); rejects(Telemetry.class, "Unknown enumerator", "color = %0", "PURPLE");
         rejects(Telemetry.class, "Expected comparison", "id"); rejects(Telemetry.class, "Expected comparison", "id AND active"); rejects(Telemetry.class, "Expected comparison", "NOT label");
         rejects(Telemetry.class, "Unknown field", "absent"); rejects(Telemetry.class, "Unknown field", "id = absent"); rejects(Telemetry.class, "Unknown field", "id + absent = 1"); rejects(Telemetry.class, "Unknown field", "ABS(absent) = 1");
+        // A mistyped field next to a string is an error, not the text of its name.
+        for (String expression : List.of("label = absent", "absent = label", "absent = absent", "absent = 'x'", "code = X", "label IN ('a', absent)", "label BETWEEN absent AND 'z'", "label LIKE absent", "absent LIKE 'a'", "label LIKE 'a' ESCAPE a", "absent IS NULL"))
+            rejects(Telemetry.class, "strings need single quotes", expression);
+        check(true, value, "label <> %0", "absent"); // Parameters are values, with or without quotes.
         rejects(Telemetry.class, "numeric operands", "id + label = 1"); rejects(Telemetry.class, "numeric operands", "-active = 1"); rejects(Telemetry.class, "numeric operands", "color + 1 = 2"); rejects(Telemetry.class, "numeric operands", "+label = 'x'");
         rejects(Telemetry.class, "Unknown function", "SQRT(id) = 1"); rejects(Telemetry.class, "takes 2 arguments", "MOD(id) = 1"); rejects(Telemetry.class, "takes 1 argument", "ABS(id, 2) = 1"); rejects(Telemetry.class, "MOD requires integers", "MOD(id, 1.5) = 1");
         rejects(Telemetry.class, "ABS requires", "ABS(label) = 1"); rejects(Telemetry.class, "UPPER requires", "UPPER(id) = 'X'"); rejects(Telemetry.class, "Unexpected token", "ABS() = 1"); rejects(Telemetry.class, "Expected )", "ABS(id = 1");

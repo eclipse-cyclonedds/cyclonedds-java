@@ -92,9 +92,8 @@ final class SqlCondition {
     private Term predicate() {
         Term left = sum();
         if (index == tokens.size() || next("AND") || next("OR") || next("ORDER") || next(")") || next(",")) return left;
-        known(left);
         if (accept("IS")) {
-            boolean negated = accept("NOT"); require("NULL");
+            known(left); boolean negated = accept("NOT"); require("NULL");
             return new Term(Kind.BOOLEAN, false, x -> (left.get(x) == null) != negated);
         }
         boolean negated = accept("NOT");
@@ -304,11 +303,9 @@ final class SqlCondition {
     }
     private static Object remainder(Object a, Object b) { return a == null || b == null || big(b).signum() == 0 ? null : integer(big(a).remainder(big(b))); }
 
-    private Term known(Term term) { if (term.name != null) throw invalid("Unknown field " + term.name); return term; }
+    private Term known(Term term) { if (term.name != null) throw invalid("Unknown field " + term.name + "; strings need single quotes"); return term; }
     private Term compare(Term left, String operator, Term right) {
-        Term a = enumerator(left, right), b = enumerator(right, left); Comparator<Object> order;
-        if (a.kind != Kind.STRING) known(b);
-        if (b.kind != Kind.STRING) known(a);
+        Term a = known(enumerator(left, right)), b = known(enumerator(right, left)); Comparator<Object> order;
         if (a.kind.compareTo(Kind.COLLECTION) >= 0 || b.kind.compareTo(Kind.COLLECTION) >= 0) throw invalid("A scalar field is required");
         if (a.kind == Kind.ENUM && (b.kind == Kind.NUMBER || a.type == b.type) || b.kind == Kind.ENUM && a.kind == Kind.NUMBER) {
             a = ordinal(a); b = ordinal(b); order = SqlCondition::compareNumbers;
@@ -354,9 +351,11 @@ final class SqlCondition {
     // Patterns are code points, with these values for the wildcards.
     private static final int ANY = -1, ONE = -2;
     private Term like(Term left, Term right, Term escape) {
+        known(left); known(right);
         if (left.kind != Kind.STRING || right.kind != Kind.STRING) throw invalid("LIKE requires string operands");
         int mark = Integer.MIN_VALUE;
         if (escape != null) {
+            known(escape);
             if (escape.kind != Kind.STRING || !escape.constant || ((String) escape.get(null)).codePointCount(0, ((String) escape.get(null)).length()) != 1) throw invalid("ESCAPE requires one character");
             mark = ((String) escape.get(null)).codePointAt(0);
         }
