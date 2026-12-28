@@ -93,7 +93,8 @@ Wchar unions and negative signed 64-bit union labels are rejected. Wide annotati
 members and conflicting repeated annotations remain core parser limitations.
 TypeObject labels remain signed 32-bit by the XTypes specification.
 
-Remaining work includes non-scalar user annotations, broader aggregate recovery
+Sequence, struct and array members of user annotations need support in the core
+parser. Remaining work includes broader aggregate recovery
 validation and unbounded non-tail appendable and direct appendable collection XCDR1 layouts. Bit sets, maps and other IDL building blocks remain outside the
 current profile. Empty constructed sequence elements need additional bounds
 handling.
