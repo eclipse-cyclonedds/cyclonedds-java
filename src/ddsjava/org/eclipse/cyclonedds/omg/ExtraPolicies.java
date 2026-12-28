@@ -58,7 +58,7 @@ final class ExtraPolicies implements InvocationHandler, Serializable {
         else if (api == ReaderDataLifecycle.class) values = Map.of("AutoPurgeNoWriterSamplesDelay", infinity, "AutoPurgeDisposedSamplesDelay", infinity);
         else if (TypeConsistencyEnforcement.class.isAssignableFrom(api)) values = Map.of("Kind", TypeConsistencyEnforcement.Kind.ASSIGNABLE_TYPE_CONSISTENCY,
             "IgnoreSequenceBounds", true, "IgnoreStringBounds", true, "IgnoreMemberNames", false,
-            "PreventTypeWidening", false, "ForceTypeValidation", true);
+            "PreventTypeWidening", false, "ForceTypeValidation", false);
         else if (api == LatencyBudget.class) values = Map.of("Duration", new Values.DdsDuration(env, 0, TimeUnit.NANOSECONDS));
         else if (api == TransportPriority.class) values = Map.of("Value", 0);
         else if (api == EntityFactory.class) values = Map.of("AutoEnableCreatedEntities", true);
