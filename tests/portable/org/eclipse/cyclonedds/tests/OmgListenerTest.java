@@ -113,12 +113,18 @@ public final class OmgListenerTest {
             // A real incompatible reliability event exercises status snapshots and policy ID mapping.
             var incompatible = new CountDownLatch(1);
             var incompatibleStatus = new AtomicReference<RequestedIncompatibleQosStatus>();
-            try (var writer = publisher.createDataWriter(topic, publisher.getDefaultDataWriterQos().withPolicy(policy.Reliability().withBestEffort()));
+            var offeredIncompatible = new CountDownLatch(1);
+            var offeredStatus = new AtomicReference<OfferedIncompatibleQosStatus>();
+            try (var writer = publisher.createDataWriter(topic, publisher.getDefaultDataWriterQos().withPolicy(policy.Reliability().withBestEffort()),
+                     listener(DataWriterListener.class, (name, event) -> {
+                         if (name.equals("onOfferedIncompatibleQos")) { offeredStatus.set(((OfferedIncompatibleQosEvent<?>) event).getStatus()); offeredIncompatible.countDown(); }
+                     }), Set.of(OfferedIncompatibleQosStatus.class));
                  var reader = subscriber.createDataReader(topic, subscriber.getDefaultDataReaderQos().withPolicy(policy.Reliability().withReliable()),
                      listener(DataReaderListener.class, (name, event) -> {
                          if (name.equals("onRequestedIncompatibleQos")) { incompatibleStatus.set(((RequestedIncompatibleQosEvent<?>) event).getStatus()); incompatible.countDown(); }
                      }), Set.of(RequestedIncompatibleQosStatus.class))) {
-                await(incompatible);
+                await(incompatible); await(offeredIncompatible);
+                assert offeredStatus.get().getTotalCount() >= 1 && offeredStatus.get().getLastPolicyClass() == Reliability.class;
                 assert incompatibleStatus.get().getTotalCount() >= 1;
                 assert incompatibleStatus.get().getLastPolicyClass() == Reliability.class;
             }
@@ -153,13 +159,21 @@ public final class OmgListenerTest {
                 writer.write(new Message(21, "first instance")); writer.write(new Message(22, "instance limit")); await(rejected);
             }
             var lost = new CountDownLatch(1);
+            var alive = new CountDownLatch(1); var notAlive = new CountDownLatch(1);
             try (var writer = publisher.createDataWriter(topic, publisher.getDefaultDataWriterQos().withPolicy(
                      policy.Liveliness().withManualByTopic().withLeaseDuration(100, TimeUnit.MILLISECONDS)),
                      listener(DataWriterListener.class, (name, event) -> {
                          if (name.equals("onLivelinessLost")) { assert ((LivelinessLostEvent<?>) event).getStatus().getTotalCount() > 0; lost.countDown(); }
                      }), Set.of(LivelinessLostStatus.class));
-                 var reader = subscriber.createDataReader(topic)) {
-                writer.write(new Message(23, "liveliness lease")); await(lost);
+                 var reader = subscriber.createDataReader(topic, subscriber.getDefaultDataReaderQos(),
+                     listener(DataReaderListener.class, (name, event) -> {
+                         if (name.equals("onLivelinessChanged")) {
+                             var status = ((LivelinessChangedEvent<?>) event).getStatus();
+                             assert !status.getLastPublicationHandle().isNil() && status.getAliveCount() + status.getNotAliveCount() == 1;
+                             (status.getAliveCount() == 1 ? alive : notAlive).countDown();
+                         }
+                     }), Set.of(LivelinessChangedStatus.class))) {
+                writer.write(new Message(23, "liveliness lease")); await(alive); await(lost); await(notAlive);
             }
             assert failure.get() == null : failure.get();
         }
