@@ -79,3 +79,18 @@ module shadow {
   @mutable struct Sub : Base { long shadow; };
   @mutable struct Holder : Base { Color color; Pick pick; @optional Leaf next; Leaf pair[2]; sequence<Tagged> tagged; };
 };
+
+// A constant named like a module hides its package from the other constants of the class.
+module hidden { enum Color { RED, GREEN }; };
+module hiding { const long hidden = 1; const ::hidden::Color color = ::hidden::GREEN; };
+// A derived class refers to the module of its base, and annotations to the module of their enum values.
+module ancestor { @appendable struct Root { long a; }; enum Mood { CALM, ANGRY }; };
+module descendant {
+  @appendable struct Branch : ::ancestor::Root { long b; };
+  @appendable struct Leaf : Branch { long ancestor; };
+  @annotation Tag { ::ancestor::Mood mood; };
+  @final struct Tagged { @Tag(::ancestor::CALM) long ancestor; };
+};
+// A field that is named like a module keeps its name if its class does not refer to that module.
+module kept { @final struct Item { long a; }; };
+module keeper { @final struct Holder { long kept; }; };

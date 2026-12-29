@@ -659,15 +659,30 @@ static bool short_accessor(const idl_struct_t *node, const char *name) {
   }
   return true;
 }
-/* Inside its class a field hides a package of the same name, so that such a field needs another name. IDL names have no '$'. */
-static const char *field_prefix(const idl_pstate_t *pstate, const char *member) {
-  for (const idl_node_t *node = pstate->root; node; node = node->next) {
-    if (!idl_is_module(node)) continue;
-    char *package = qualified(node, ".", true);
-    if (!package) { allocation_failed = true; break; }
-    const bool hidden = strcmp(package, member) == 0;
-    free(package);
-    if (hidden) return "$";
+/* Whether the qualified name of a type starts with this package. */
+static bool names_package(const void *spec, const char *package) {
+  const void *type = shape(spec).base;
+  while (idl_is_sequence(type)) type = shape(((const idl_sequence_t *) type)->type_spec).base;
+  if (!idl_is_struct(type) && !idl_is_union(type) && !idl_is_enum(type) && !idl_is_bitmask(type)) return false;
+  char *name = qualified(type, ".", true);
+  if (!name) { allocation_failed = true; return false; }
+  const size_t length = strlen(package);
+  const bool found = strncmp(name, package, length) == 0 && name[length] == '.';
+  free(name); return found;
+}
+/* A field hides a package of the same name from the expressions of its class. It needs another name if the class
+   refers to such a package, IDL names have no '$'. Other fields keep theirs, which Java serialization depends on. */
+static const char *field_prefix(const idl_struct_t *node, const struct java_field *fields, size_t count, const char *member) {
+  for (const idl_struct_t *s = node; s->inherit_spec; s = s->inherit_spec->base)
+    if (names_package(s->inherit_spec->base, member)) return "$";
+  for (size_t i = 0; i < count; i++) {
+    if (names_package(member_spec(fields[i].member, fields[i].decl), member)) return "$";
+    /* Enum values in annotations are expressions too. */
+    for (const idl_annotation_appl_t *a = fields[i].member->node.annotations; a; a = idl_next(a)) {
+      if (a->annotation->callback || strcmp(idl_identifier(a->annotation), "java_mapping") == 0) continue;
+      for (const idl_annotation_appl_param_t *arg = a->parameters; arg; arg = idl_next(arg))
+        if (idl_is_enum(resolved(arg->member->type_spec)) && names_package(arg->member->type_spec, member)) return "$";
+    }
   }
   return "";
 }
@@ -701,7 +716,7 @@ static idl_retcode_t emit_struct(FILE *out, const idl_pstate_t *pstate, const id
   for (size_t i = inherited; i < count; i++) {
     const idl_member_t *m = fields[i].member; const idl_declarator_t *d = fields[i].decl; mapping_context = &m->node;
     emit_annotations(out, &m->node);
-    fputs(non_serialized(&m->node) ? "    private transient " : "    private ", out); emit_member_type(out, m, d); fprintf(out, " %s%s = ", field_prefix(pstate, mapped_name(d)), mapped_name(d));
+    fputs(non_serialized(&m->node) ? "    private transient " : "    private ", out); emit_member_type(out, m, d); fprintf(out, " %s%s = ", field_prefix(node, fields, count, mapped_name(d)), mapped_name(d));
     member_default(out, m, d); fputs(";\n", out);
   }
   fprintf(out, "    public %s() {}\n", name);
@@ -728,7 +743,7 @@ static idl_retcode_t emit_struct(FILE *out, const idl_pstate_t *pstate, const id
     const char *member = mapped_name(d);
     if (strcmp(mapped_name(d), idl_identifier(d)) != 0) { fputs("    @org.eclipse.cyclonedds.topic.IdlName(", out); java_string(out, idl_identifier(d)); fputs(")\n", out); }
     emit_unsigned_marker(out, spec);
-    fputs("    public ", out); emit_member_type(out, m, d); fprintf(out, " get_%s() { return %s%s; }\n", member, field_prefix(pstate, member), member);
+    fputs("    public ", out); emit_member_type(out, m, d); fprintf(out, " get_%s() { return %s%s; }\n", member, field_prefix(node, fields, count, member), member);
     if (short_accessor(node, member)) { fputs("    public ", out); emit_member_type(out, m, d); fprintf(out, " %s() { return get_%s(); }\n", member, member); }
     fprintf(out, "    public void set_%s(", member); emit_member_type(out, m, d); fputs(" $value) {\n", out);
     bool ref = a.count || idl_is_string(type) || idl_type(type) == IDL_WSTRING || idl_is_sequence(type) || idl_is_struct(type) || idl_is_enum(type) || idl_is_bitmask(type) || idl_is_union(type) || (promote_width() && (idl_type(type) == IDL_UINT64 || idl_type(type) == IDL_ULLONG)) || m->external.value || m->optional.value;
@@ -741,7 +756,7 @@ static idl_retcode_t emit_struct(FILE *out, const idl_pstate_t *pstate, const id
     emit_range_check(out, spec, m->min.value, true);
     emit_range_check(out, spec, m->max.value, false);
     if (m->optional.value || m->external.value) fputs("        }\n", out);
-    fprintf(out, "        this.%s%s = $value;\n    }\n", field_prefix(pstate, member), member);
+    fprintf(out, "        this.%s%s = $value;\n    }\n", field_prefix(node, fields, count, member), member);
     if (java_naming(&d->node)) {
       const char *suffix = transform_name(idl_identifier(d), 2);
       if (strcmp(suffix, "Class") == 0) suffix = "_Class";
@@ -1142,6 +1157,12 @@ static const char *constants_container(const idl_node_t *node) {
   const idl_literal_t *option = mapping_option(node, "constants_container");
   return option ? option->value.str : "Constants";
 }
+/* Whether a constant of the same class hides the package of this enum. */
+static bool hidden_by_constant(const void *spec, const idl_node_t *nodes, const char *container) {
+  for (const idl_node_t *c = nodes; c; c = c->next)
+    if (idl_is_const(c) && strcmp(constants_container(c), container) == 0 && names_package(spec, mapped_name(c))) return true;
+  return false;
+}
 static idl_retcode_t emit_constants(const idl_pstate_t *pstate, const idlc_generator_config_t *config, const idl_node_t *nodes) {
   for (const idl_node_t *n = nodes; n; n = n->next) {
     if (!idl_is_const(n)) continue;
@@ -1171,7 +1192,16 @@ static idl_retcode_t emit_constants(const idl_pstate_t *pstate, const idlc_gener
         for (const idl_node_t *c = n; c; c = c->next) if (idl_is_const(c) && strcmp(constants_container(c), container) == 0) {
           mapping_context = c; const idl_const_t *value = (const idl_const_t *) c;
           fputs("    public static final ", out); emit_type(out, value->type_spec);
-          fprintf(out, " %s = ", mapped_name(c)); emit_literal(out, value->type_spec, value->const_expr); fputs(";\n", out);
+          fprintf(out, " %s = ", mapped_name(c));
+          const void *type = shape(value->type_spec).base;
+          if (idl_is_enum(type) && idl_is_enumerator(value->const_expr) && hidden_by_constant(value->type_spec, n, container)) {
+            /* Fields hide packages from expressions, but not from the name before ".class". */
+            char *q = qualified(type, ".", true);
+            if (!q) allocation_failed = true;
+            else fprintf(out, "java.lang.Enum.valueOf(%s.class, \"%s\")", q, mapped_name(value->const_expr));
+            free(q);
+          } else emit_literal(out, value->type_spec, value->const_expr);
+          fputs(";\n", out);
         }
         fputs("}\n", out); bool failed = ferror(out) != 0; if (fclose(out) != 0) failed = true;
         if (failed) rc = IDL_RETCODE_NO_ACCESS;
