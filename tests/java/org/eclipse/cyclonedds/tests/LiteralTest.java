@@ -57,6 +57,8 @@ public final class LiteralTest {
         range(value::set_whole_ratio, 1f, 3f, Math.nextDown(1f), Math.nextUp(3f));
         range(value::set_precise, -2.5, -0.5, Math.nextDown(-2.5), Math.nextUp(-0.5)); range(value::set_precise, -2.0, -1.0, Double.NaN, Double.NEGATIVE_INFINITY);
         range(value::set_whole_precise, -3.0, -1.0, Math.nextDown(-3.0), Math.nextUp(-1.0));
+        range(value::set_wide_ratio, -3e38f, 3e38f, Float.NEGATIVE_INFINITY, Float.MAX_VALUE);
+        range(value::set_wide_precise, -1e300, 1e300, Math.nextDown(-1e300), Math.nextUp(1e300));
         range(value::set_maybe, 1, 3, 0, 4); range(value::set_boxed, 1, 3, 0, 4);
         value.set_maybe(null);
         roundtrip(Ranges.codec(), value);

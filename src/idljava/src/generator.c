@@ -19,6 +19,7 @@
 #include <string.h>
 #include <inttypes.h>
 #include <ctype.h>
+#include <math.h>
 #include "idlc/generator.h"
 #include "idl/processor.h"
 #include "idl/file.h"
@@ -507,6 +508,21 @@ static idl_literal_t member_bound(const void *type, const idl_literal_t *bound) 
   }
   return result;
 }
+/* The core accepts floating-point bounds of any size, but Java has no literal for infinity. */
+static bool validate_bounds(const void *spec, const idl_literal_t *minimum, const idl_literal_t *maximum) {
+  const void *type = shape(spec).base;
+  const bool is_float = idl_type(type) == IDL_FLOAT;
+  if (!is_float && idl_type(type) != IDL_DOUBLE) return true;
+  const idl_literal_t *bounds[] = {minimum, maximum};
+  for (size_t i = 0; i < 2; i++) {
+    if (!bounds[i]) continue;
+    const idl_literal_t bound = member_bound(type, bounds[i]);
+    if (is_float ? isfinite(bound.value.flt) : isfinite(bound.value.dbl)) continue;
+    fprintf(stderr, "idljava: %s bound does not fit in %s\n", i == 0 ? "minimum" : "maximum", is_float ? "float" : "double");
+    return false;
+  }
+  return true;
+}
 static void emit_range_check(FILE *out, const void *spec, const idl_literal_t *literal, bool minimum) {
   if (!literal) return;
   const void *type = shape(spec).base;
@@ -653,6 +669,9 @@ static idl_retcode_t emit_struct(FILE *out, const idl_pstate_t *pstate, const id
   for (size_t i = 0; i < count; i++) if (!validate_annotations(&fields[i].member->node) || !supported(member_spec(fields[i].member, fields[i].decl))) {
     fprintf(stderr, "idljava: unsupported member type\n"); return IDL_RETCODE_UNSUPPORTED;
   }
+  for (size_t i = 0; i < count; i++)
+    if (!validate_bounds(member_spec(fields[i].member, fields[i].decl), fields[i].member->min.value, fields[i].member->max.value))
+      return IDL_RETCODE_UNSUPPORTED;
   idl_typeinfo_typemap_t blobs = {0};
   idl_retcode_t rc = generate_metadata(pstate, &node->node, config, &blobs);
   if (rc != IDL_RETCODE_OK) return rc;
@@ -899,7 +918,7 @@ static idl_retcode_t emit_union(FILE *out, const idl_pstate_t *pstate, const idl
       (!idl_is_enum(discriminator) && !idl_is_base_type(discriminator)) || (!primitive(discriminator, false) && !idl_is_enum(discriminator)))
     return IDL_RETCODE_UNSUPPORTED;
   for (const idl_case_t *branch = node->cases; branch; branch = (const idl_case_t *) branch->node.next)
-    if (!validate_annotations(&branch->node) || !supported(case_spec(branch)))
+    if (!validate_annotations(&branch->node) || !supported(case_spec(branch)) || !validate_bounds(case_spec(branch), branch->min.value, branch->max.value))
       return IDL_RETCODE_UNSUPPORTED;
   const char *name = mapped_name(node);
   bool implicit = idl_is_implicit_default_case_label(node->default_case);
