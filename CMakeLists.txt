@@ -27,7 +27,10 @@ endif()
 find_package(CycloneDDS 11.1 REQUIRED)
 
 # Newer cores derive RTPS key hashes from XCDR2 for samples in either representation; core
-# 11.1.1 uses the sample's own. The version does not tell them apart, but this function does.
+# 11.1.1 uses the sample's own. The version does not tell them apart, but core commit 9735221
+# introduced this function together with the new rule. The probe cannot see the rule itself, so a
+# core with only one of the two changes would be misdetected. The keyhash-typesupport test
+# compares the hashes with those of the core and fails in that case; keep it in every CI build.
 include(CheckCSourceCompiles)
 set(CMAKE_REQUIRED_LIBRARIES CycloneDDS::ddsc)
 set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
@@ -39,6 +42,9 @@ unset(CMAKE_TRY_COMPILE_TARGET_TYPE)
 unset(CMAKE_REQUIRED_LIBRARIES)
 if(CYCLONEDDS_KEYHASH_ALWAYS_XCDR2)
   add_compile_definitions(CYCLONEDDS_KEYHASH_ALWAYS_XCDR2)
+  message(STATUS "RTPS key hashes: XCDR2 for every sample")
+else()
+  message(STATUS "RTPS key hashes: representation of the sample")
 endif()
 
 if(BUILD_NATIVE_ONLY)
