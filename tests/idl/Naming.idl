@@ -20,3 +20,61 @@ module QosEvolution {
   @appendable struct Original { @id(0) long value; };
   @appendable struct Extended { @id(0) long value; @id(1) long extra; };
 };
+
+// The generated code must compile for modules named like its own variables, and for a member named like its module.
+module d {
+  enum Color { RED, GREEN };
+  @final struct Leaf { @key long id; @range(min=0, max=9) long number; };
+  @final union Pick switch (Color) { case RED: Leaf leaf; case GREEN: @max(9) long number; };
+  @appendable union Tagged switch (@key long) { case 1: Leaf leaf; };
+  @mutable struct Base { @key Leaf base_key; };
+  @mutable struct Holder : Base { Color color; Pick pick; @optional Leaf next; Leaf pair[2]; sequence<Tagged> tagged; };
+};
+module r {
+  enum Color { RED, GREEN };
+  @final struct Leaf { @key long id; @range(min=0, max=9) long number; };
+  @final union Pick switch (Color) { case RED: Leaf leaf; case GREEN: @max(9) long number; };
+  @appendable union Tagged switch (@key long) { case 1: Leaf leaf; };
+  @mutable struct Base { @key Leaf base_key; };
+  @mutable struct Holder : Base { Color color; Pick pick; @optional Leaf next; Leaf pair[2]; sequence<Tagged> tagged; };
+};
+module w {
+  enum Color { RED, GREEN };
+  @final struct Leaf { @key long id; @range(min=0, max=9) long number; };
+  @final union Pick switch (Color) { case RED: Leaf leaf; case GREEN: @max(9) long number; };
+  @appendable union Tagged switch (@key long) { case 1: Leaf leaf; };
+  @mutable struct Base { @key Leaf base_key; };
+  @mutable struct Holder : Base { Color color; Pick pick; @optional Leaf next; Leaf pair[2]; sequence<Tagged> tagged; };
+};
+module value {
+  enum Color { RED, GREEN };
+  @final struct Leaf { @key long id; @range(min=0, max=9) long number; };
+  @final union Pick switch (Color) { case RED: Leaf leaf; case GREEN: @max(9) long number; };
+  @appendable union Tagged switch (@key long) { case 1: Leaf leaf; };
+  @mutable struct Base { @key Leaf base_key; };
+  @mutable struct Holder : Base { Color color; Pick pick; @optional Leaf next; Leaf pair[2]; sequence<Tagged> tagged; };
+};
+module target {
+  enum Color { RED, GREEN };
+  @final struct Leaf { @key long id; @range(min=0, max=9) long number; };
+  @final union Pick switch (Color) { case RED: Leaf leaf; case GREEN: @max(9) long number; };
+  @appendable union Tagged switch (@key long) { case 1: Leaf leaf; };
+  @mutable struct Base { @key Leaf base_key; };
+  @mutable struct Holder : Base { Color color; Pick pick; @optional Leaf next; Leaf pair[2]; sequence<Tagged> tagged; };
+};
+module source {
+  enum Color { RED, GREEN };
+  @final struct Leaf { @key long id; @range(min=0, max=9) long number; };
+  @final union Pick switch (Color) { case RED: Leaf leaf; case GREEN: @max(9) long number; };
+  @appendable union Tagged switch (@key long) { case 1: Leaf leaf; };
+  @mutable struct Base { @key Leaf base_key; };
+  @mutable struct Holder : Base { Color color; Pick pick; @optional Leaf next; Leaf pair[2]; sequence<Tagged> tagged; };
+};
+module shadow {
+  enum Color { RED, GREEN };
+  @final struct Leaf { @key long id; @range(min=0, max=9) long shadow; };
+  @final union Pick switch (Color) { case RED: Leaf leaf; case GREEN: @max(9) long number; };
+  @appendable union Tagged switch (@key long) { case 1: Leaf leaf; };
+  @mutable struct Base { @key Leaf base_key; };
+  @mutable struct Holder : Base { Color color; Pick pick; @optional Leaf next; Leaf pair[2]; sequence<Tagged> tagged; };
+};

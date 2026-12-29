@@ -305,7 +305,7 @@ static void emit_codec(FILE *out, const void *spec) {
   if (custom_string) fprintf(out, ", %s::new, java.lang.Object::toString)", string_type());
 }
 static void emit_write(FILE *out, const void *spec, const char *expression, const char *indent) {
-  fputs(indent, out); emit_codec(out, spec); fprintf(out, ".write(w, %s);\n", expression);
+  fputs(indent, out); emit_codec(out, spec); fprintf(out, ".write($w, %s);\n", expression);
 }
 static void emit_dimensions(FILE *out, struct array_shape array) {
   fputs("new int[]{", out);
@@ -372,8 +372,8 @@ static void emit_key_copies(FILE *out, const idl_pstate_t *pstate, const idl_str
         free(nested);
       } else if (!array.count && idl_is_union(array.base) && ((const idl_union_t *) array.base)->switch_type_spec->key.value) {
         fputs("            ", out); emit_codec(out, array.base);
-        fprintf(out, ".copyKeys(target%s.get_%s(), source%s.get_%s());\n", access, member, access, member);
-      } else fprintf(out, "            target%s.set_%s(source%s.get_%s());\n", access, member, access, member);
+        fprintf(out, ".copyKeys($target%s.get_%s(), $source%s.get_%s());\n", access, member, access, member);
+      } else fprintf(out, "            $target%s.set_%s($source%s.get_%s());\n", access, member, access, member);
     }
 }
 
@@ -469,10 +469,10 @@ static void emit_unsigned_check(FILE *out, const void *spec) {
   struct array_shape a = shape(spec);
   if (a.count || !promote_width()) return;
   switch (idl_type(a.base)) {
-    case IDL_UINT8: fputs("        if (value < 0 || value > 255) throw new IllegalArgumentException(\"uint8 out of range\");\n", out); break;
-    case IDL_USHORT: case IDL_UINT16: fputs("        if (value < 0 || value > 65535) throw new IllegalArgumentException(\"uint16 out of range\");\n", out); break;
-    case IDL_ULONG: case IDL_UINT32: fputs("        if (value < 0 || value > 0xffffffffL) throw new IllegalArgumentException(\"uint32 out of range\");\n", out); break;
-    case IDL_ULLONG: case IDL_UINT64: fputs("        if (value.signum() < 0 || value.bitLength() > 64) throw new IllegalArgumentException(\"uint64 out of range\");\n", out); break;
+    case IDL_UINT8: fputs("        if ($value < 0 || $value > 255) throw new IllegalArgumentException(\"uint8 out of range\");\n", out); break;
+    case IDL_USHORT: case IDL_UINT16: fputs("        if ($value < 0 || $value > 65535) throw new IllegalArgumentException(\"uint16 out of range\");\n", out); break;
+    case IDL_ULONG: case IDL_UINT32: fputs("        if ($value < 0 || $value > 0xffffffffL) throw new IllegalArgumentException(\"uint32 out of range\");\n", out); break;
+    case IDL_ULLONG: case IDL_UINT64: fputs("        if ($value.signum() < 0 || $value.bitLength() > 64) throw new IllegalArgumentException(\"uint64 out of range\");\n", out); break;
     default: break;
   }
 }
@@ -537,17 +537,17 @@ static void emit_range_check(FILE *out, const void *spec, const idl_literal_t *l
   }
   fputs("        if (", out);
   if (promote_width() && (idl_type(type) == IDL_ULLONG || idl_type(type) == IDL_UINT64)) {
-    fputs("value.compareTo(", out); emit_literal(out, spec, bound); fprintf(out, ") %s 0", minimum ? "<" : ">");
+    fputs("$value.compareTo(", out); emit_literal(out, spec, bound); fprintf(out, ") %s 0", minimum ? "<" : ">");
   } else if (method && strcmp(method, "long") == 0) {
-    fputs("java.lang.Long.compareUnsigned(value, ", out); emit_literal(out, spec, bound);
+    fputs("java.lang.Long.compareUnsigned($value, ", out); emit_literal(out, spec, bound);
     fprintf(out, ") %s 0", minimum ? "<" : ">");
   } else if (method) {
-    fprintf(out, "%s(value) %s %s(", method, minimum ? "<" : ">", method);
+    fprintf(out, "%s($value) %s %s(", method, minimum ? "<" : ">", method);
     emit_literal(out, spec, bound); fputc(')', out);
   } else {
     if (idl_type(type) == IDL_FLOAT || idl_type(type) == IDL_DOUBLE)
-      fprintf(out, "java.lang.%s.isNaN(value) || ", idl_type(type) == IDL_FLOAT ? "Float" : "Double");
-    fprintf(out, "value %s ", minimum ? "<" : ">"); emit_literal(out, spec, bound);
+      fprintf(out, "java.lang.%s.isNaN($value) || ", idl_type(type) == IDL_FLOAT ? "Float" : "Double");
+    fprintf(out, "$value %s ", minimum ? "<" : ">"); emit_literal(out, spec, bound);
   }
   fputs(") throw new IllegalArgumentException(\"IDL range exceeded\");\n", out);
 }
@@ -659,6 +659,18 @@ static bool short_accessor(const idl_struct_t *node, const char *name) {
   }
   return true;
 }
+/* Inside its class a field hides a package of the same name, so that such a field needs another name. IDL names have no '$'. */
+static const char *field_prefix(const idl_pstate_t *pstate, const char *member) {
+  for (const idl_node_t *node = pstate->root; node; node = node->next) {
+    if (!idl_is_module(node)) continue;
+    char *package = qualified(node, ".", true);
+    if (!package) { allocation_failed = true; break; }
+    const bool hidden = strcmp(package, member) == 0;
+    free(package);
+    if (hidden) return "$";
+  }
+  return "";
+}
 static idl_retcode_t emit_struct(FILE *out, const idl_pstate_t *pstate, const idl_struct_t *node,
     const idlc_generator_config_t *config) {
   struct java_field fields[1024]; size_t count = fields_of(node, fields, 0);
@@ -689,7 +701,7 @@ static idl_retcode_t emit_struct(FILE *out, const idl_pstate_t *pstate, const id
   for (size_t i = inherited; i < count; i++) {
     const idl_member_t *m = fields[i].member; const idl_declarator_t *d = fields[i].decl; mapping_context = &m->node;
     emit_annotations(out, &m->node);
-    fputs(non_serialized(&m->node) ? "    private transient " : "    private ", out); emit_member_type(out, m, d); fprintf(out, " %s = ", mapped_name(d));
+    fputs(non_serialized(&m->node) ? "    private transient " : "    private ", out); emit_member_type(out, m, d); fprintf(out, " %s%s = ", field_prefix(pstate, mapped_name(d)), mapped_name(d));
     member_default(out, m, d); fputs(";\n", out);
   }
   fprintf(out, "    public %s() {}\n", name);
@@ -716,20 +728,20 @@ static idl_retcode_t emit_struct(FILE *out, const idl_pstate_t *pstate, const id
     const char *member = mapped_name(d);
     if (strcmp(mapped_name(d), idl_identifier(d)) != 0) { fputs("    @org.eclipse.cyclonedds.topic.IdlName(", out); java_string(out, idl_identifier(d)); fputs(")\n", out); }
     emit_unsigned_marker(out, spec);
-    fputs("    public ", out); emit_member_type(out, m, d); fprintf(out, " get_%s() { return %s; }\n", member, member);
+    fputs("    public ", out); emit_member_type(out, m, d); fprintf(out, " get_%s() { return %s%s; }\n", member, field_prefix(pstate, member), member);
     if (short_accessor(node, member)) { fputs("    public ", out); emit_member_type(out, m, d); fprintf(out, " %s() { return get_%s(); }\n", member, member); }
-    fprintf(out, "    public void set_%s(", member); emit_member_type(out, m, d); fputs(" value) {\n", out);
+    fprintf(out, "    public void set_%s(", member); emit_member_type(out, m, d); fputs(" $value) {\n", out);
     bool ref = a.count || idl_is_string(type) || idl_type(type) == IDL_WSTRING || idl_is_sequence(type) || idl_is_struct(type) || idl_is_enum(type) || idl_is_bitmask(type) || idl_is_union(type) || (promote_width() && (idl_type(type) == IDL_UINT64 || idl_type(type) == IDL_ULLONG)) || m->external.value || m->optional.value;
-    if (ref && !m->optional.value && !m->external.value) fputs("        java.util.Objects.requireNonNull(value);\n", out);
-    if (m->optional.value || m->external.value) fputs("        if (value != null) {\n", out);
-    if (a.count) { fputs("        org.eclipse.cyclonedds.core.cdr.CdrCodecs.validateArray(value, ", out); emit_dimensions(out, a); fputs(");\n", out); }
+    if (ref && !m->optional.value && !m->external.value) fputs("        java.util.Objects.requireNonNull($value);\n", out);
+    if (m->optional.value || m->external.value) fputs("        if ($value != null) {\n", out);
+    if (a.count) { fputs("        org.eclipse.cyclonedds.core.cdr.CdrCodecs.validateArray($value, ", out); emit_dimensions(out, a); fputs(");\n", out); }
     uint32_t bound = a.count ? 0 : idl_is_string(type) || idl_type(type) == IDL_WSTRING ? ((const idl_string_t *) type)->maximum : idl_is_sequence(type) ? ((const idl_sequence_t *) type)->maximum : 0;
-    if (bound) fprintf(out, "        if (%s > %"PRIu32"L) throw new IndexOutOfBoundsException(\"IDL bound exceeded\");\n", idl_type(type) == IDL_WSTRING ? "value.length()" : idl_is_string(type) ? "value.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length" : "value.size()", bound);
+    if (bound) fprintf(out, "        if (%s > %"PRIu32"L) throw new IndexOutOfBoundsException(\"IDL bound exceeded\");\n", idl_type(type) == IDL_WSTRING ? "$value.length()" : idl_is_string(type) ? "$value.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length" : "$value.size()", bound);
     emit_unsigned_check(out, spec);
     emit_range_check(out, spec, m->min.value, true);
     emit_range_check(out, spec, m->max.value, false);
     if (m->optional.value || m->external.value) fputs("        }\n", out);
-    fprintf(out, "        this.%s = value;\n    }\n", member);
+    fprintf(out, "        this.%s%s = $value;\n    }\n", field_prefix(pstate, member), member);
     if (java_naming(&d->node)) {
       const char *suffix = transform_name(idl_identifier(d), 2);
       if (strcmp(suffix, "Class") == 0) suffix = "_Class";
@@ -740,36 +752,36 @@ static idl_retcode_t emit_struct(FILE *out, const idl_pstate_t *pstate, const id
   }
   fputs("    private java.lang.Object[] $memberValues() { return new java.lang.Object[]{", out);
   for (size_t i = 0; i < count; i++) fprintf(out, "%sorg.eclipse.cyclonedds.core.cdr.CdrCodecs.comparable(get_%s())", i ? ", " : "", mapped_name(fields[i].decl));
-  fprintf(out, "}; }\n    @Override public boolean equals(java.lang.Object value) { return value != null && value.getClass() == getClass() && java.util.Arrays.deepEquals($memberValues(), ((%s) value).$memberValues()); }\n    @Override public int hashCode() { return java.util.Arrays.deepHashCode($memberValues()); }\n    @Override public java.lang.String toString() { return \"%s\" + java.util.Arrays.deepToString($memberValues()); }\n", name, name);
-  fprintf(out, "    private static final org.eclipse.cyclonedds.topic.TypeSupport.Codec<%s> $CODEC = new org.eclipse.cyclonedds.topic.TypeSupport.Codec<>() {\n        public void write(org.eclipse.cyclonedds.core.cdr.CdrWriter w, %s value) {\n            w.enter(value);\n            try {\n            int __end = w.beginType(%d);\n", name, name, ext);
+  fprintf(out, "}; }\n    @Override public boolean equals(java.lang.Object $value) { return $value != null && $value.getClass() == getClass() && java.util.Arrays.deepEquals($memberValues(), ((%s) $value).$memberValues()); }\n    @Override public int hashCode() { return java.util.Arrays.deepHashCode($memberValues()); }\n    @Override public java.lang.String toString() { return \"%s\" + java.util.Arrays.deepToString($memberValues()); }\n", name, name);
+  fprintf(out, "    private static final org.eclipse.cyclonedds.topic.TypeSupport.Codec<%s> $CODEC = new org.eclipse.cyclonedds.topic.TypeSupport.Codec<>() {\n        public void write(org.eclipse.cyclonedds.core.cdr.CdrWriter $w, %s $value) {\n            $w.enter($value);\n            try {\n            int __end = $w.beginType(%d);\n", name, name, ext);
   for (size_t i = 0; i < count; i++) {
     const idl_member_t *m = fields[i].member; const idl_declarator_t *d = fields[i].decl; mapping_context = &m->node;
     const char *member = mapped_name(d);
     if (non_serialized(&m->node)) continue;
     if (ext == 2) {
-      if (m->optional.value) fprintf(out, "            if (value.get_%s() != null) {\n", member);
-      fprintf(out, "            int __m%zu = w.beginMember(%"PRIu32", %s);\n", i, d->id.value, m->must_understand.value || m->key.value ? "true" : "false");
+      if (m->optional.value) fprintf(out, "            if ($value.get_%s() != null) {\n", member);
+      fprintf(out, "            int __m%zu = $w.beginMember(%"PRIu32", %s);\n", i, d->id.value, m->must_understand.value || m->key.value ? "true" : "false");
     }
     fputs("            ", out);
     if (ext != 2 && m->optional.value) fputs("org.eclipse.cyclonedds.core.cdr.CdrCodecs.optional(", out);
     emit_codec(out, member_spec(m, d));
     if (ext != 2 && m->optional.value) fprintf(out, ", %"PRIu32", %s)", d->id.value, m->must_understand.value ? "true" : "false");
-    fprintf(out, ".write(w, value.get_%s());\n", member);
-    if (ext == 2) { fprintf(out, "            w.endMember(__m%zu);\n", i); if (m->optional.value) fputs("            }\n", out); }
+    fprintf(out, ".write($w, $value.get_%s());\n", member);
+    if (ext == 2) { fprintf(out, "            $w.endMember(__m%zu);\n", i); if (m->optional.value) fputs("            }\n", out); }
   }
-  fprintf(out, "            w.endType(__end);\n            } finally { w.leave(value); }\n        }\n        public %s read(org.eclipse.cyclonedds.core.cdr.CdrReader r) {\n", name);
-  if (ext == 2) fputs("            var __members = r.beginMutable();\n", out);
-  else fprintf(out, "            int __end = r.beginType(%d);\n", ext);
-  fprintf(out, "            var value = new %s();\n", name);
+  fprintf(out, "            $w.endType(__end);\n            } finally { $w.leave($value); }\n        }\n        public %s read(org.eclipse.cyclonedds.core.cdr.CdrReader $r) {\n", name);
+  if (ext == 2) fputs("            var __members = $r.beginMutable();\n", out);
+  else fprintf(out, "            int __end = $r.beginType(%d);\n", ext);
+  fprintf(out, "            var $value = new %s();\n", name);
   for (size_t i = 0; i < count; i++) {
     const idl_member_t *m = fields[i].member; const idl_declarator_t *d = fields[i].decl; mapping_context = &m->node;
     if (non_serialized(&m->node)) continue;
-    if (ext == 2) fprintf(out, "            if (r.beginMember(__members, %"PRIu32")) {\n", d->id.value);
-    else if (ext == 1) fputs("            if (r.hasRemaining()) {\n", out);
+    if (ext == 2) fprintf(out, "            if ($r.beginMember(__members, %"PRIu32")) {\n", d->id.value);
+    else if (ext == 1) fputs("            if ($r.hasRemaining()) {\n", out);
     bool last = true;
     for (size_t j = i + 1; j < count; j++) if (!non_serialized(&fields[j].member->node)) { last = false; break; }
-    fprintf(out, "            r.prepareValue(%s);\n", last ? "true" : "false");
-    fprintf(out, "            value.set_%s(", mapped_name(d));
+    fprintf(out, "            $r.prepareValue(%s);\n", last ? "true" : "false");
+    fprintf(out, "            $value.set_%s(", mapped_name(d));
     if (m->optional.value && ext != 2) fputs("org.eclipse.cyclonedds.core.cdr.CdrCodecs.optional(", out);
     if (m->try_construct.value != IDL_DISCARD) fputs("org.eclipse.cyclonedds.core.cdr.CdrCodecs.recover(", out);
     emit_codec(out, member_spec(m, d));
@@ -779,13 +791,13 @@ static idl_retcode_t emit_struct(FILE *out, const idl_pstate_t *pstate, const id
       fputc(')', out);
     }
     if (m->optional.value && ext != 2) fprintf(out, ", %"PRIu32", %s)", d->id.value, m->must_understand.value ? "true" : "false");
-    fputs(".read(r));\n", out);
-    if (ext == 2) fputs("            r.endMember();\n", out);
+    fputs(".read($r));\n", out);
+    if (ext == 2) fputs("            $r.endMember();\n", out);
     if (ext != 0) fputs("            }\n", out);
   }
-  fputs(ext == 2 ? "            r.endMutable(__members); return value;\n        }\n" : "            r.endType(__end); return value;\n        }\n", out);
-  fprintf(out, "        public void copyKeys(%s target, %s source) {\n", name, name);
-  if (base) { char *q = qualified(&base->node, ".", true); fprintf(out, "            %s.$codec$%s().copyKeys(target, source);\n", q, mapped_name(base)); free(q); }
+  fputs(ext == 2 ? "            $r.endMutable(__members); return $value;\n        }\n" : "            $r.endType(__end); return $value;\n        }\n", out);
+  fprintf(out, "        public void copyKeys(%s $target, %s $source) {\n", name, name);
+  if (base) { char *q = qualified(&base->node, ".", true); fprintf(out, "            %s.$codec$%s().copyKeys($target, $source);\n", q, mapped_name(base)); free(q); }
   const idl_node_t *key_nodes[128] = {&node->node}; emit_key_copies(out, pstate, node, node, key_nodes, 1, "");
   fputs("        }\n    };\n", out);
   char *dds_name = qualified(&node->node, "::", false);
@@ -929,13 +941,13 @@ static idl_retcode_t emit_union(FILE *out, const idl_pstate_t *pstate, const idl
   fputs("    private ", out);
   emit_discriminator_type(out, discriminator); fputs(" __discriminator = ", out); emit_discriminator_default(out, discriminator);
   fputs(";\n    @SuppressWarnings(\"serial\") private java.lang.Object __value;\n    private static int __branch(", out);
-  emit_discriminator_type(out, discriminator); fputs(" d) {\n", out);
+  emit_discriminator_type(out, discriminator); fputs(" $d) {\n", out);
   int index = 0, default_index = -1;
   for (const idl_case_t *branch = node->cases; branch; branch = (const idl_case_t *) branch->node.next, index++) {
     mapping_context = &branch->node;
     for (const idl_case_label_t *label = branch->labels; label; label = (const idl_case_label_t *) label->node.next) {
       if (idl_is_default_case_label(label)) { default_index = index; continue; }
-      fputs("        if (java.util.Objects.equals(d, ", out); emit_discriminant(out, discriminator, label->const_expr); fprintf(out, ")) return %d;\n", index);
+      fputs("        if (java.util.Objects.equals($d, ", out); emit_discriminant(out, discriminator, label->const_expr); fprintf(out, ")) return %d;\n", index);
     }
   }
   fprintf(out, "        return %d;\n    }\n    public %s() {\n        switch (__branch(__discriminator)) {\n", default_index, name);
@@ -963,78 +975,78 @@ static idl_retcode_t emit_union(FILE *out, const idl_pstate_t *pstate, const idl
     fputs("    @SuppressWarnings(\"unchecked\") public ", out); emit_case_type(out, branch);
     fprintf(out, " get_%s() {\n        if (__branch(__discriminator) != %d) throw new IllegalStateException(\"Inactive union member\");\n        return (", member, index);
     emit_case_type(out, branch); fputs(") __value;\n    }\n", out);
-    fprintf(out, "    public void set_%s(", member); emit_case_type(out, branch); fputs(" value) { set_", out);
-    fprintf(out, "%s(value, ", member);
+    fprintf(out, "    public void set_%s(", member); emit_case_type(out, branch); fputs(" $value) { set_", out);
+    fprintf(out, "%s($value, ", member);
     emit_discriminant(out, discriminator, index == default_index ? node->default_case->const_expr : branch->labels->const_expr);
     fputs("); }\n", out);
-    fprintf(out, "    public void set_%s(", member); emit_case_type(out, branch); fputs(" value, ", out); emit_discriminator_type(out, discriminator);
-    fprintf(out, " d) {\n        if (__branch(d) != %d) throw new IllegalArgumentException(\"Discriminator does not select this member\");\n", index);
-    if (!branch->external.value && (array.count || !idl_is_base_type(array.base))) fputs("        java.util.Objects.requireNonNull(value);\n", out);
-    if (branch->external.value) fputs("        if (value != null) {\n", out);
-    if (array.count) { fputs("        org.eclipse.cyclonedds.core.cdr.CdrCodecs.validateArray(value, ", out); emit_dimensions(out, array); fputs(");\n", out); }
+    fprintf(out, "    public void set_%s(", member); emit_case_type(out, branch); fputs(" $value, ", out); emit_discriminator_type(out, discriminator);
+    fprintf(out, " $d) {\n        if (__branch($d) != %d) throw new IllegalArgumentException(\"Discriminator does not select this member\");\n", index);
+    if (!branch->external.value && (array.count || !idl_is_base_type(array.base))) fputs("        java.util.Objects.requireNonNull($value);\n", out);
+    if (branch->external.value) fputs("        if ($value != null) {\n", out);
+    if (array.count) { fputs("        org.eclipse.cyclonedds.core.cdr.CdrCodecs.validateArray($value, ", out); emit_dimensions(out, array); fputs(");\n", out); }
     uint32_t bound = array.count ? 0 : idl_is_string(array.base) || idl_type(array.base) == IDL_WSTRING ? ((const idl_string_t *) array.base)->maximum :
         idl_is_sequence(array.base) ? ((const idl_sequence_t *) array.base)->maximum : 0;
     if (bound) fprintf(out, "        if (%s > %"PRIu32"L) throw new IndexOutOfBoundsException(\"IDL bound exceeded\");\n",
-        idl_type(array.base) == IDL_WSTRING ? "value.length()" : idl_is_string(array.base) ? "value.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length" : "value.size()", bound);
+        idl_type(array.base) == IDL_WSTRING ? "$value.length()" : idl_is_string(array.base) ? "$value.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length" : "$value.size()", bound);
     emit_unsigned_check(out, spec);
     emit_range_check(out, spec, branch->min.value, true);
     emit_range_check(out, spec, branch->max.value, false);
     if (branch->external.value) fputs("        }\n", out);
-    fputs("        __discriminator = d; __value = value;\n    }\n", out);
+    fputs("        __discriminator = $d; __value = $value;\n    }\n", out);
     if (java_naming(&branch->node)) {
       const char *suffix = transform_name(idl_identifier(branch->declarator), 2);
       if (strcmp(suffix, "Class") == 0) suffix = "_Class";
       fputs("    public ", out); emit_case_type(out, branch);
       fprintf(out, " get%s() { return get_%s(); }\n    public void set%s(", suffix, member, suffix);
-      emit_case_type(out, branch); fprintf(out, " value) { set_%s(value); }\n", member);
+      emit_case_type(out, branch); fprintf(out, " $value) { set_%s($value); }\n", member);
     }
   }
   if (implicit) {
     fputs("    public void __default() { __default(", out); emit_discriminant(out, discriminator, node->default_case->const_expr);
     fputs("); }\n    public void __default(", out); emit_discriminator_type(out, discriminator);
-    fputs(" d) { if (__branch(d) != -1) throw new IllegalArgumentException(\"Discriminator selects a member\"); __discriminator = d; __value = null; }\n", out);
+    fputs(" $d) { if (__branch($d) != -1) throw new IllegalArgumentException(\"Discriminator selects a member\"); __discriminator = $d; __value = null; }\n", out);
   }
   fprintf(out, "    @Override public boolean equals(java.lang.Object other) { return other instanceof %s u && java.util.Objects.equals(__discriminator, u.__discriminator) && java.util.Objects.deepEquals(org.eclipse.cyclonedds.core.cdr.CdrCodecs.comparable(__value), org.eclipse.cyclonedds.core.cdr.CdrCodecs.comparable(u.__value)); }\n", name);
   fputs("    @Override public int hashCode() { return java.util.Arrays.deepHashCode(new java.lang.Object[]{__discriminator, org.eclipse.cyclonedds.core.cdr.CdrCodecs.comparable(__value)}); }\n", out);
-  fprintf(out, "    private static final org.eclipse.cyclonedds.topic.TypeSupport.Codec<%s> $CODEC = new org.eclipse.cyclonedds.topic.TypeSupport.Codec<>() {\n        public void write(org.eclipse.cyclonedds.core.cdr.CdrWriter w, %s value) {\n            w.enter(value);\n            try {\n            int __end = w.beginType(%d);\n", name, name, extensibility);
-  if (extensibility == 2) fputs("            int __disc = w.beginMember(0, true);\n", out);
-  fputs("            ", out); emit_discriminator_codec(out, discriminator); fputs(".write(w, value.get_discriminator());\n", out);
-  if (extensibility == 2) fputs("            w.endMember(__disc);\n", out);
-  fputs("            switch (__branch(value.get_discriminator())) {\n", out);
+  fprintf(out, "    private static final org.eclipse.cyclonedds.topic.TypeSupport.Codec<%s> $CODEC = new org.eclipse.cyclonedds.topic.TypeSupport.Codec<>() {\n        public void write(org.eclipse.cyclonedds.core.cdr.CdrWriter $w, %s $value) {\n            $w.enter($value);\n            try {\n            int __end = $w.beginType(%d);\n", name, name, extensibility);
+  if (extensibility == 2) fputs("            int __disc = $w.beginMember(0, true);\n", out);
+  fputs("            ", out); emit_discriminator_codec(out, discriminator); fputs(".write($w, $value.get_discriminator());\n", out);
+  if (extensibility == 2) fputs("            $w.endMember(__disc);\n", out);
+  fputs("            switch (__branch($value.get_discriminator())) {\n", out);
   index = 0;
   for (const idl_case_t *branch = node->cases; branch; branch = (const idl_case_t *) branch->node.next, index++) {
     mapping_context = &branch->node;
-    char expression[512]; snprintf(expression, sizeof(expression), "value.get_%s()", union_member_name(branch->declarator));
+    char expression[512]; snprintf(expression, sizeof(expression), "$value.get_%s()", union_member_name(branch->declarator));
     fprintf(out, "                case %d -> {\n", index);
-    if (extensibility == 2) fprintf(out, "                    int __member = w.beginMember(%"PRIu32", false);\n", branch->declarator->id.value);
+    if (extensibility == 2) fprintf(out, "                    int __member = $w.beginMember(%"PRIu32", false);\n", branch->declarator->id.value);
     emit_write(out, case_spec(branch), expression, "                    ");
-    if (extensibility == 2) fputs("                    w.endMember(__member);\n", out);
+    if (extensibility == 2) fputs("                    $w.endMember(__member);\n", out);
     fputs("                }\n", out);
   }
-  fputs("                default -> {}\n            }\n            w.endType(__end);\n            } finally { w.leave(value); }\n        }\n", out);
-  fprintf(out, "        public %s read(org.eclipse.cyclonedds.core.cdr.CdrReader r) {\n", name);
-  if (extensibility == 2) fputs("            var __members = r.beginMutable();\n            if (!r.beginMember(__members, 0)) throw new IllegalArgumentException(\"Missing mutable union discriminator\");\n", out);
-  else fprintf(out, "            int __end = r.beginType(%d);\n", extensibility);
-  fputs("            var d = ", out); emit_discriminator_codec(out, discriminator); fputs(".read(r)", out); fputs(";\n", out);
-  if (extensibility == 2) fputs("            r.endMember();\n", out);
-  fprintf(out, "            var value = new %s();\n            switch (__branch(d)) {\n", name);
+  fputs("                default -> {}\n            }\n            $w.endType(__end);\n            } finally { $w.leave($value); }\n        }\n", out);
+  fprintf(out, "        public %s read(org.eclipse.cyclonedds.core.cdr.CdrReader $r) {\n", name);
+  if (extensibility == 2) fputs("            var __members = $r.beginMutable();\n            if (!$r.beginMember(__members, 0)) throw new IllegalArgumentException(\"Missing mutable union discriminator\");\n", out);
+  else fprintf(out, "            int __end = $r.beginType(%d);\n", extensibility);
+  fputs("            var $d = ", out); emit_discriminator_codec(out, discriminator); fputs(".read($r)", out); fputs(";\n", out);
+  if (extensibility == 2) fputs("            $r.endMember();\n", out);
+  fprintf(out, "            var $value = new %s();\n            switch (__branch($d)) {\n", name);
   index = 0;
   for (const idl_case_t *branch = node->cases; branch; branch = (const idl_case_t *) branch->node.next, index++) {
     mapping_context = &branch->node;
     fprintf(out, "                case %d -> {\n", index);
-    if (extensibility == 2) fprintf(out, "                    if (!r.beginMember(__members, %"PRIu32")) throw new IllegalArgumentException(\"Missing mutable union branch\");\n", branch->declarator->id.value);
-    fputs("                    r.prepareValue(true);\n", out);
-    fprintf(out, "                    value.set_%s(", union_member_name(branch->declarator));
-    emit_recover_codec(out, case_spec(branch), branch->try_construct.value); fputs(".read(r), d);\n", out);
-    if (extensibility == 2) fputs("                    r.endMember();\n", out);
+    if (extensibility == 2) fprintf(out, "                    if (!$r.beginMember(__members, %"PRIu32")) throw new IllegalArgumentException(\"Missing mutable union branch\");\n", branch->declarator->id.value);
+    fputs("                    $r.prepareValue(true);\n", out);
+    fprintf(out, "                    $value.set_%s(", union_member_name(branch->declarator));
+    emit_recover_codec(out, case_spec(branch), branch->try_construct.value); fputs(".read($r), $d);\n", out);
+    if (extensibility == 2) fputs("                    $r.endMember();\n", out);
     fputs("                }\n", out);
   }
-  fputs(implicit ? "                default -> value.__default(d);\n" : "                default -> throw new IllegalArgumentException(\"Invalid union discriminator\");\n", out);
+  fputs(implicit ? "                default -> $value.__default($d);\n" : "                default -> throw new IllegalArgumentException(\"Invalid union discriminator\");\n", out);
   fputs("            }\n", out);
-  fputs(extensibility == 2 ? "            r.endMutable(__members); return value;\n        }\n" : "            r.endType(__end); return value;\n        }\n", out);
-  fprintf(out, "        public void copyKeys(%s target, %s source) {\n", name, name);
+  fputs(extensibility == 2 ? "            $r.endMutable(__members); return $value;\n        }\n" : "            $r.endType(__end); return $value;\n        }\n", out);
+  fprintf(out, "        public void copyKeys(%s $target, %s $source) {\n", name, name);
   if (!idl_is_keyless(node, pstate->keylists))
-    fputs("            if (__branch(target.__discriminator) != __branch(source.__discriminator)) target.__value = source.__value;\n            target.__discriminator = source.__discriminator;\n", out);
+    fputs("            if (__branch($target.__discriminator) != __branch($source.__discriminator)) $target.__value = $source.__value;\n            $target.__discriminator = $source.__discriminator;\n", out);
   fputs("        }\n    };\n", out);
   idl_typeinfo_typemap_t blobs = {0};
   idl_retcode_t rc = generate_metadata(pstate, &node->node, config, &blobs);
