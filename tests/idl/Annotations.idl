@@ -78,6 +78,8 @@ module AnnotationValues {
     Level priority default HIGH;
     Access required;
   };
+  // The name of the module is only a problem in an annotation that uses a type from it.
+  @annotation Unrelated { const long AnnotationValues = 1; long number default 2; };
   @Policy(required=ADMIN) @final struct Defaults {
     @Policy(allowed=READ|ADMIN, flags=SAFE, required=FULL, port_number=1) long tagged;
   };

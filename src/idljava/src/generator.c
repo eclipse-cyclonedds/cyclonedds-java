@@ -416,6 +416,15 @@ static void java_string(FILE *out, const char *str) {
   }
   fputc('"', out);
 }
+/* The types of constants and of annotation members. */
+static bool constant_type(const void *spec) {
+  const void *type = resolved(spec);
+  return primitive(type, false) || idl_is_enum(type) || idl_is_bitmask(type);
+}
+static bool supported_constant(const idl_const_t *node) {
+  if (constant_type(node->type_spec)) return true;
+  fprintf(stderr, "idljava: constant %s requires a scalar, string, enum or bitmask type\n", idl_identifier(node)); return false;
+}
 static uint64_t declared_flags(const idl_bitmask_t *node) {
   uint64_t flags = 0;
   for (const idl_bit_value_t *bit = node->bit_values; bit; bit = idl_next(bit)) flags |= UINT64_C(1) << bit->position.value;
@@ -1078,6 +1087,19 @@ static int annotation_namespace(const idl_node_t *def) {
 static const char *annotation_name(const idl_node_t *def) {
   return idl_is_annotation_member(def) ? mapped_name(((const idl_annotation_member_t *) def)->declarator) : mapped_name(def);
 }
+/* A constant or type hides a package with the same name, so that qualified names in the annotation no longer resolve. */
+static bool hides_package(const idl_annotation_t *node, const void *spec) {
+  const void *type = resolved(spec);
+  if (!idl_is_enum(type) && !idl_is_bitmask(type)) return false;
+  char *name = qualified(type, ".", true);
+  if (!name) { allocation_failed = true; return false; }
+  name[strcspn(name, ".")] = 0;
+  bool hidden = false;
+  for (const idl_node_t *def = node->definitions; def && !hidden; def = def->next)
+    hidden = !idl_is_typedef(def) && annotation_namespace(def) != 0 && strcmp(annotation_name(def), name) == 0;
+  if (hidden) fprintf(stderr, "idljava: naming collision of %s in annotation %s with a package or type that it uses\n", name, idl_identifier(node));
+  free(name); return hidden;
+}
 static bool unique_annotation_names(const idl_annotation_t *node) {
   for (const idl_node_t *a = node->definitions; a; a = a->next) {
     if (idl_is_typedef(a)) continue;
@@ -1085,6 +1107,8 @@ static bool unique_annotation_names(const idl_annotation_t *node) {
     for (const idl_node_t *b = a->next; b && unique; b = b->next)
       unique = idl_is_typedef(b) || annotation_namespace(a) != annotation_namespace(b) || strcmp(annotation_name(a), annotation_name(b)) != 0;
     if (!unique) { fprintf(stderr, "idljava: naming collision of %s in annotation %s\n", annotation_name(a), idl_identifier(node)); return false; }
+    if (idl_is_annotation_member(a) ? hides_package(node, ((const idl_annotation_member_t *) a)->type_spec)
+        : idl_is_const(a) && hides_package(node, ((const idl_const_t *) a)->type_spec)) return false;
   }
   return true;
 }
@@ -1102,6 +1126,7 @@ static idl_retcode_t emit_annotation(FILE *out, const idl_annotation_t *node) {
     }
     if (idl_is_const(def)) {
       const idl_const_t *value = (const idl_const_t *) def;
+      if (!supported_constant(value)) return IDL_RETCODE_UNSUPPORTED;
       fputs("    ", out); emit_type(out, value->type_spec);
       fprintf(out, " %s = ", mapped_name(def)); emit_literal(out, value->type_spec, value->const_expr); fputs(";\n", out);
       continue;
@@ -1109,7 +1134,7 @@ static idl_retcode_t emit_annotation(FILE *out, const idl_annotation_t *node) {
     if (!idl_is_annotation_member(def)) { fprintf(stderr, "idljava: unsupported annotation definition\n"); return IDL_RETCODE_UNSUPPORTED; }
     const idl_annotation_member_t *m = (const idl_annotation_member_t *) def;
     const void *type = resolved(m->type_spec);
-    if (!primitive(type, false) && !idl_is_enum(type) && !idl_is_bitmask(type)) {
+    if (!constant_type(type)) {
       fprintf(stderr, "idljava: annotation member %s requires a scalar, string, enum or bitmask type\n", idl_identifier(m->declarator)); return IDL_RETCODE_UNSUPPORTED;
     }
     fputs("    ", out); if (idl_is_bitmask(type)) fputs("long", out); else emit_type(out, type);
@@ -1189,6 +1214,8 @@ static idl_retcode_t emit_constants(const idl_pstate_t *pstate, const idlc_gener
     const char *container = constants_container(n);
     if (!*container || !isalpha((unsigned char) *container)) return IDL_RETCODE_BAD_PARAMETER;
     for (const char *c = container; *c; c++) if (!isalnum((unsigned char) *c) && *c != '_') return IDL_RETCODE_BAD_PARAMETER;
+    mapping_context = n;
+    if (!supported_constant((const idl_const_t *) n)) return IDL_RETCODE_UNSUPPORTED;
     bool emitted = false;
     for (const idl_node_t *prev = nodes; prev != n; prev = prev->next)
       if (idl_is_const(prev) && strcmp(constants_container(prev), container) == 0) emitted = true;

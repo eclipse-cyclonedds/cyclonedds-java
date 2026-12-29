@@ -30,6 +30,14 @@ reject(MemberNames m/Tag "@java_mapping(apply_naming_convention=JAVA_NAMING_CONV
   "naming collision of myValue in annotation Tag")
 reject(NestedName m/MyTag "@java_mapping(apply_naming_convention=JAVA_NAMING_CONVENTION) module M { @annotation my_tag { enum MyTag { ONE }; }; };"
   "naming collision of MyTag in annotation my_tag")
+set(HIDDEN "in annotation Tag with a package or type that it uses")
+reject(HidingConstant M/Tag "module M { @annotation Tag { enum Level { LOW, HIGH }; const long M = 1; Level level_name default HIGH; }; };" "naming collision of M ${HIDDEN}")
+reject(HidingFlags M/Tag "module M { @annotation Tag { bitmask M { ONE }; const M ALL = 1; }; };" "naming collision of M ${HIDDEN}")
+reject(HidingEnum M/Tag "module M { @annotation Tag { enum M { ONE }; M value; }; };" "naming collision of M ${HIDDEN}")
+reject(HidingOther M/Tag "module N { enum E { ONE }; }; module M { @annotation Tag { const long N = 1; ::N::E value; }; };" "naming collision of N ${HIDDEN}")
+
+reject(LongDouble M/Constants "module M { const long double PI = 3; };" "constant PI ${TYPE}")
+reject(LongDoubleMember M/Tag "module M { typedef long double Wide; @annotation Tag { const Wide PI = 3; long value; }; };" "constant PI ${TYPE}")
 
 set(FLAGS "bitmask Flag { FIRST, SECOND }; @annotation Tag { Flag value; };")
 reject(FlagDefault M/Mark "module M { ${FLAGS} @annotation Mark { Flag value default 5; }; };" "undefined flags 0x4 in a value of bitmask Flag")
