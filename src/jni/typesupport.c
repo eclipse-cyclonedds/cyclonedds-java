@@ -235,14 +235,18 @@ static struct ddsi_serdata *from_keyhash(const struct ddsi_sertype *type, const 
   /* Variable/large keys are MD5 digests and cannot be reversed. */
   if (!(t->desc.flagset & DDS_TOPIC_FIXED_KEY_XCDR2_KEYHASH)) return NULL;
   /* A key sample of an appendable type has an XCDR2 delimiter that the hash lacks, so
-     its key bytes could be taken for one. XCDR1 has no delimiter. Only accept a key that
-     hashes back to the input: a wrong guess would address a different instance. */
-  static const unsigned char encapsulations[] = {6, 0}; /* keyhash is big-endian */
-  for (size_t i = 0; i < sizeof(encapsulations); i++) {
-    struct java_data *d = new_data(type, SDK_KEY, 20);
+     its key bytes could be taken for one. XCDR1 has no delimiter, but aligns 8-byte
+     members to 8 instead of 4. In 16 bytes only one at offset 4 needs padding: at 0 and
+     8 both agree, and at 12 it does not fit. Only accept a key that hashes back to the
+     input: a wrong guess would address a different instance. */
+  static const struct { unsigned char encapsulation, padding; } readings[] = {{6, 0}, {0, 0}, {0, 4}}; /* keyhash is big-endian */
+  for (size_t i = 0; i < sizeof(readings) / sizeof(readings[0]); i++) {
+    const size_t padding = readings[i].padding;
+    struct java_data *d = new_data(type, SDK_KEY, 20 + padding);
     if (!d) return NULL;
-    d->bytes[1] = encapsulations[i];
-    memcpy(d->bytes + 4, hash->value, 16);
+    d->bytes[1] = readings[i].encapsulation;
+    memcpy(d->bytes + 4, hash->value, 4);
+    memcpy(d->bytes + 8 + padding, hash->value + 4, 12);
     struct ddsi_serdata *key = finish_data(d);
     if (!key) continue;
     struct ddsi_keyhash actual;

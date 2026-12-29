@@ -188,7 +188,10 @@ payloads in either XCDR1 or XCDR2, validate a native-order copy and extract keys
 is retained for Java try-construct recovery, since core normalization can patch
 strings and enum values in place. Keys are compared in
 native XCDR2 representation. RTPS key hashes use big-endian key serialization and
-MD5 when required, in the same CDR version as the core that the binding is built against. Full samples are distinguished from key-only samples when
+MD5 when required, in the same CDR version as the core that the binding is built against.
+A message that carries only a key hash is matched to its instance if the hash holds the
+key itself. It is ignored for MD5 hashes, for ``@mutable`` types and for keys that
+contain a nested ``@appendable`` or ``@mutable`` type. Full samples are distinguished from key-only samples when
 registering or disposing instances, including keys that follow non-key fields.
 
 Reader operations copy CDR and all native sample-info fields into Java before
