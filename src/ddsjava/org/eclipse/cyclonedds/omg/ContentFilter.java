@@ -124,7 +124,7 @@ final class ContentFilter {
                     Object value = x;
                     for (Method method : methods) {
                         value = method.invoke(value);
-                        if (value == null) throw new IllegalArgumentException("Filter fields cannot be optional: " + token);
+                        if (value == null) throw new IllegalArgumentException("Filter field is null: " + token);
                     }
                     return unsigned ? unsigned(value) : value instanceof CharSequence text ? text.toString() : value;
                 }
