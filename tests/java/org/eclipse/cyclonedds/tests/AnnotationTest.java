@@ -39,6 +39,23 @@ public final class AnnotationTest {
     private static <T> T roundtrip(TypeSupport.Codec<T> codec, T value) {
         var w = new CdrWriter(); codec.write(w, value); return codec.read(new CdrReader(w.toByteArray()));
     }
+    /** A bit mask is a long in an annotation; the generated record converts it. */
+    private static void annotationValues() throws Exception {
+        var policy = AnnotationValues.Defaults.class.getAnnotation(AnnotationValues.Policy.class);
+        assert policy.allowed() == 1 && policy.granted() == 3 && policy.required() == Long.MIN_VALUE;
+        assert AnnotationValues.Access.fromValue(policy.required()).equals(AnnotationValues.Access.ADMIN);
+        assert policy.flags() == 3 && policy.port_number() == (short) 65535 && policy.caption().equals("default \"title\"") && policy.priority() == AnnotationValues.Policy.Level.HIGH;
+        policy = AnnotationValues.Defaults.class.getDeclaredField("tagged").getAnnotation(AnnotationValues.Policy.class);
+        assert policy.allowed() == (Long.MIN_VALUE | 1) && policy.required() == 3 && policy.port_number() == 1;
+        assert AnnotationValues.Policy.Flag.fromValue(policy.flags()).equals(AnnotationValues.Policy.Flag.SAFE);
+        assert AnnotationValues.Policy.BASE == (short) 65535 && AnnotationValues.Policy.TITLE.equals("default \"title\"");
+        assert AnnotationValues.Policy.BOTH.contains(AnnotationValues.Policy.Flag.FAST) && AnnotationValues.Policy.TOP == AnnotationValues.Policy.Level.HIGH;
+        // Java names apply in annotations; the width and string options do not, because elements cannot have those types.
+        var renamed = annotation_names.TaggedValue.class.getAnnotation(annotation_names.AccessPolicy.class);
+        assert renamed.allowedAccess() == 3 && renamed.text().equals("plain") && annotation_names.AccessPolicy.FIRST_PORT == 80;
+        assert annotation_names.AccessPolicy.class.getMethod("allowedAccess").getDefaultValue().equals(annotation_names.AccessPolicy.AccessFlag.CAN_WRITE.value());
+        assert annotation_names.AccessPolicy.class.getField("FIRST_PORT").getType() == int.class;
+    }
     public static void main(String[] args) throws Exception {
         checkText(Recovery.Text.codec().read(new CdrReader(textVector())));
         var trimString = CdrCodecs.recover(CdrCodecs.string(4), 2, () -> "");
@@ -86,6 +103,7 @@ public final class AnnotationTest {
         assert local.get_before() == 1 && local.get_cache() == 17 && local.get_after() == 2;
         assert java.lang.reflect.Modifier.isTransient(Marked.Nested.Local.class.getDeclaredField("cache").getModifiers());
         assert Marked.Nested.Local.class.getPackage().getAnnotation(Marked.PackageLabel.class).value().equals("marked");
+        annotationValues();
         assert Twice.Nested.Second.class.getPackage().getAnnotationsByType(Twice.Label.class).length == 2;
         // Use the exact reader metadata with an independent unbounded writer codec.
         // This proves the generic native validation layer preserves recoverable data.
