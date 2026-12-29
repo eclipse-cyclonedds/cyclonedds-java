@@ -13,6 +13,8 @@
 package org.eclipse.cyclonedds.omg;
 
 import BindingTest.*;
+import Literals.*;
+import java.math.BigInteger;
 import java.util.*;
 import org.eclipse.cyclonedds.core.cdr.CdrWriter;
 import org.omg.dds.core.ServiceEnvironment;
@@ -81,6 +83,40 @@ public final class ContentFilterTest {
         var escaped = new EscapedNames(); escaped.set__class(4);
         check(true, escaped, "class = 4 AND hashCode = 0");
     }
+    /** Java stores unsigned IDL integers in signed types; filters see the IDL value. */
+    private static void unsigned() throws Exception {
+        String[] fields = {"a", "b", "c", "d", "e", "boxed", "extra"}; int[] bits = {8, 8, 16, 32, 64, 32, 32};
+        for (int shift : new int[]{0, 1}) { // The maximum, then the largest value that is also positive when signed.
+            var value = new MoreCounters();
+            value.set_a((byte) (0xff >> shift)); value.set_b((byte) (0xff >> shift)); value.set_c((short) (0xffff >> shift));
+            value.set_d(-1 >>> shift); value.set_e(-1L >>> shift); value.set_boxed(-1 >>> shift); value.set_extra(-1 >>> shift);
+            value.set_negative(-1);
+            for (int i = 0; i < fields.length; i++) {
+                var number = BigInteger.ONE.shiftLeft(bits[i] - shift).subtract(BigInteger.ONE); String f = fields[i], below = number.subtract(BigInteger.ONE).toString();
+                check(true, value, f + " = " + number); check(true, value, f + " = %0", number.toString()); check(false, value, f + " = -1");
+                check(true, value, f + " > 0"); check(false, value, f + " < 0"); check(false, value, f + " > " + number); check(true, value, f + " > " + below);
+                check(true, value, f + " BETWEEN " + below + " AND " + number); check(true, value, f + " IN (0, " + number + ")"); check(false, value, f + " NOT IN (" + number + ")");
+                check(true, value, f + " > negative"); check(true, value, "negative < " + f);
+            }
+            check(true, value, "a = b AND b < c AND c < d AND d < e AND d = boxed"); check(true, value, "negative = -1");
+        }
+        var zero = new Counters(); check(true, zero, "a = 0 AND b = 0 AND c = 0 AND d = 0 AND e = 0");
+
+        var ranges = new Ranges();
+        check(true, ranges, "tiny = 200 AND small = 40000 AND medium = 3000000000 AND big = 18446744073709551610");
+        check(true, ranges, "tiny_signed = -5 AND small_signed = -300 AND medium_signed = -7 AND big_signed = -3");
+        // Promoted members already hold the IDL value; only the others are converted.
+        check(true, new literals_mapped.WideRanges(), "tiny_value = 200 AND small_value = 40000 AND medium_value = 3000000000 AND big_value = 18446744073709551610");
+        var mixed = new MemberMapping.Mixed(); mixed.set_promoted(4294967295L); mixed.set_raw(-1);
+        check(true, mixed, "promoted = 4294967295 AND raw = 4294967295 AND promoted = raw");
+
+        // Only the member that is active by default can be filtered, so check the promoted one by its accessor.
+        var choice = new PartlyPromoted(); choice.set_raw((short) -1);
+        check(true, choice, "discriminator = 0 AND raw = 65535"); check(false, choice, "raw < 0");
+        choice.__default((int) 4000000000L); check(true, choice, "discriminator = 4000000000"); check(false, choice, "discriminator < 0");
+        assert !PartlyPromoted.class.getMethod("get_number").isAnnotationPresent(org.eclipse.cyclonedds.topic.Unsigned.class);
+        var wide = new ByWide(); wide.set_number(-1); check(true, wide, "discriminator = 18446744073709551615");
+    }
     private static void rejection() {
         for (String expression : List.of("", "  ", "id = 1;", "id == 1", "id # 1", "id = 'open")) rejects(Telemetry.class, "", expression);
         rejects(Telemetry.class, "Missing operand", "id ="); rejects(Telemetry.class, "Missing operand", "id = 1 AND");
@@ -105,9 +141,9 @@ public final class ContentFilterTest {
         try { filter.checkFailure(); } catch (IllegalArgumentException error) { assert error.getCause() != null; return; }
         throw new AssertionError("The evaluation failure was lost");
     }
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         env = ServiceEnvironment.createInstance(ContentFilterTest.class.getClassLoader());
-        operators(); operands(); rejection(); failure();
-        System.out.println("Content filters: operators, precedence, operand types, patterns, rejection and failure reporting passed");
+        operators(); operands(); unsigned(); rejection(); failure();
+        System.out.println("Content filters: operators, precedence, operand types, unsigned fields, patterns, rejection and failure reporting passed");
     }
 }

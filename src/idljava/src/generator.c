@@ -451,6 +451,19 @@ static void emit_literal(FILE *out, const void *spec, const idl_literal_t *value
   else if (strcmp(primitive(type, false), "long") == 0) fprintf(out, "0x%"PRIx64"L", v);
   else fprintf(out, "(%s) 0x%"PRIx64"L", primitive(type, false), v);
 }
+/* Without width promotion an unsigned integer is indistinguishable from a signed one in Java. */
+static void emit_unsigned_marker(FILE *out, const void *spec) {
+  struct array_shape a = shape(spec);
+  if (a.count) return;
+  switch (idl_type(a.base)) {
+    case IDL_OCTET: break; /* never promoted */
+    case IDL_UINT8: case IDL_USHORT: case IDL_UINT16: case IDL_ULONG: case IDL_UINT32: case IDL_ULLONG: case IDL_UINT64:
+      if (promote_width()) return;
+      break;
+    default: return;
+  }
+  fputs("    @org.eclipse.cyclonedds.topic.Unsigned\n", out);
+}
 static void emit_unsigned_check(FILE *out, const void *spec) {
   struct array_shape a = shape(spec);
   if (a.count || !promote_width()) return;
@@ -683,6 +696,7 @@ static idl_retcode_t emit_struct(FILE *out, const idl_pstate_t *pstate, const id
     const void *spec = member_spec(m, d); struct array_shape a = shape(spec); const void *type = a.base;
     const char *member = mapped_name(d);
     if (strcmp(mapped_name(d), idl_identifier(d)) != 0) { fputs("    @org.eclipse.cyclonedds.topic.IdlName(", out); java_string(out, idl_identifier(d)); fputs(")\n", out); }
+    emit_unsigned_marker(out, spec);
     fputs("    public ", out); emit_member_type(out, m, d); fprintf(out, " get_%s() { return %s; }\n", member, member);
     if (short_accessor(node, member)) { fputs("    public ", out); emit_member_type(out, m, d); fprintf(out, " %s() { return get_%s(); }\n", member, member); }
     fprintf(out, "    public void set_%s(", member); emit_member_type(out, m, d); fputs(" value) {\n", out);
@@ -813,6 +827,10 @@ static void emit_discriminator_type(FILE *out, const void *type) {
   const idl_node_t *saved = mapping_context; mapping_context = union_context;
   emit_type(out, type); mapping_context = saved;
 }
+static void emit_discriminator_marker(FILE *out, const void *type) {
+  const idl_node_t *saved = mapping_context; mapping_context = union_context;
+  emit_unsigned_marker(out, type); mapping_context = saved;
+}
 static void emit_discriminator_default(FILE *out, const void *type) {
   const idl_node_t *saved = mapping_context; mapping_context = union_context;
   emit_default(out, type); mapping_context = saved;
@@ -911,7 +929,9 @@ static idl_retcode_t emit_union(FILE *out, const idl_pstate_t *pstate, const idl
     else emit_default(out, case_spec(branch));
     fputs(";\n", out);
   }
-  fputs("            default -> {}\n        }\n    }\n    public ", out); emit_discriminator_type(out, discriminator);
+  fputs("            default -> {}\n        }\n    }\n", out);
+  emit_discriminator_marker(out, discriminator);
+  fputs("    public ", out); emit_discriminator_type(out, discriminator);
   fputs(" get_discriminator() { return __discriminator; }\n", out);
   index = 0;
   for (const idl_case_t *branch = node->cases; branch; branch = (const idl_case_t *) branch->node.next, index++) {
@@ -920,6 +940,7 @@ static idl_retcode_t emit_union(FILE *out, const idl_pstate_t *pstate, const idl
     const void *spec = case_spec(branch); struct array_shape array = shape(spec);
     emit_annotations(out, &branch->node);
     if (strcmp(member, idl_identifier(branch->declarator)) != 0) { fputs("    @org.eclipse.cyclonedds.topic.IdlName(", out); java_string(out, idl_identifier(branch->declarator)); fputs(")\n", out); }
+    emit_unsigned_marker(out, spec);
     fputs("    @SuppressWarnings(\"unchecked\") public ", out); emit_case_type(out, branch);
     fprintf(out, " get_%s() {\n        if (__branch(__discriminator) != %d) throw new IllegalStateException(\"Inactive union member\");\n        return (", member, index);
     emit_case_type(out, branch); fputs(") __value;\n    }\n", out);

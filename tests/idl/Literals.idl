@@ -53,6 +53,15 @@ module Literals {
     string text;
   };
   @final struct ExternalKey { @key @external Corner linked; string text; };
+  // Unsigned storage: every width, through typedefs, inheritance and external members.
+  typedef unsigned long long Total;
+  @final struct Counters { octet a; uint8 b; unsigned short c; unsigned long d; Total e; long negative; @external @default(1) unsigned long boxed; };
+  @final struct MoreCounters : Counters { unsigned long extra; };
+  // The last branch is promoted, the discriminator is not.
+  @final union PartlyPromoted switch (unsigned long) {
+    case 0: case 2147483647: unsigned short raw;
+    case 5: @java_mapping(promote_integer_width=TRUE) unsigned long number;
+  };
   const Level FAVOURITE = HIGH;
   const Permissions EVERYTHING = READ | WRITE | ADMIN;
   const octet MASK = 0xf0;

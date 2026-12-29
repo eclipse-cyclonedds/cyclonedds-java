@@ -45,7 +45,7 @@ Implemented
 Remaining API work
 ------------------
 
-Complete the SQL grammar and unsigned comparisons, remove the bridge's 64-query
+Complete the SQL grammar, remove the bridge's 64-query
 callback limit when the core supplies a context-bearing API, and expose full
 per-policy incompatibility counts if the core makes them available. Timestamped
 registration is a local operation with no stored/source timestamp. Complete the

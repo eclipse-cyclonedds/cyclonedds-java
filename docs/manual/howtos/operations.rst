@@ -62,8 +62,13 @@ The implemented SQL WHERE subset supports scalar/nested field paths,
 escaping, numeric/boolean/enumeration literals and ``%n`` parameters.
 Unknown fields, unsupported syntax, missing parameters and incompatible operand
 types fail before installing a filter. Arithmetic, SQL functions and collection
-indexing are not implemented. Unsigned fields currently use the signed numeric
-value of their Java storage; full unsigned SQL comparison semantics remain work.
+indexing are not implemented.
+
+Unsigned fields, including ``octet``, compare by their unsigned value even though
+the Java accessor returns a signed type: an ``unsigned long`` holding 3000000000
+matches ``field > 0`` and ``field = 3000000000``. Generated accessors carry the
+``org.eclipse.cyclonedds.topic.Unsigned`` annotation for this. Regenerate existing
+Java types after upgrading; until then their fields compare as signed values.
 
 The C query API has no callback argument. The JNI bridge supplies 64 reusable
 query callback slots per process; exhausting them or a core reader condition limit
