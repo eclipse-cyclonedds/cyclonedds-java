@@ -26,10 +26,14 @@ import org.eclipse.cyclonedds.topic.*;
  */
 final class SqlCondition {
     private enum Kind { NUMBER, STRING, BOOLEAN, ENUM, COLLECTION, OTHER }
-    /** {@code name} is an identifier that is not a field: an enumerator, or a mistake. */
-    private record Term(Kind kind, Class<?> type, boolean integral, boolean constant, String name, Function<Object,Object> value) {
-        Term(Kind kind, boolean integral, Function<Object,Object> value) { this(kind, null, integral, false, null, value); }
-        static Term constant(Kind kind, boolean integral, Object value) { return new Term(kind, null, integral, true, null, x -> value); }
+    /**
+     * {@code name} is an identifier that is not a field: an enumerator, or a mistake.
+     * {@code text} is a parameter without quotes. It is a string where a string is expected, whatever it looks like.
+     */
+    private record Term(Kind kind, Class<?> type, boolean integral, boolean constant, String name, String text, Function<Object,Object> value) {
+        Term(Kind kind, boolean integral, Function<Object,Object> value) { this(kind, null, integral, false, null, null, value); }
+        static Term constant(Kind kind, boolean integral, Object value) { return new Term(kind, null, integral, true, null, null, x -> value); }
+        Term string() { return text == null ? this : constant(Kind.STRING, false, text); }
         Object get(Object sample) { return value.apply(sample); }
     }
     private static final String INTEGER = "(?:0[xX][0-9A-Fa-f]+|[0-9]+)";
@@ -71,16 +75,28 @@ final class SqlCondition {
     private String take() { if (index == tokens.size()) throw invalid("Missing operand"); return tokens.get(index++); }
 
     // Conditions, loosest binding first.
-    private Term or() { Term left = and(); while (accept("OR")) left = logic(left, and(), Boolean.TRUE); return left; }
-    private Term and() { Term left = not(); while (accept("AND")) left = logic(left, not(), Boolean.FALSE); return left; }
+    private Term or() {
+        Term first = and(); if (!next("OR")) return first;
+        List<Term> terms = new ArrayList<>(List.of(first)); while (accept("OR")) terms.add(and());
+        return logic(terms, Boolean.TRUE);
+    }
+    private Term and() {
+        Term first = not(); if (!next("AND")) return first;
+        List<Term> terms = new ArrayList<>(List.of(first)); while (accept("AND")) terms.add(not());
+        return logic(terms, Boolean.FALSE);
+    }
     private Term not() { return accept("NOT") ? negate(condition(not())) : predicate(); }
-    /** One operand with the deciding value settles the result, even if the other one is unknown. */
-    private Term logic(Term left, Term right, Boolean deciding) {
-        Term a = condition(left), b = condition(right);
+    /** One operand with the deciding value settles the result, even if others are unknown. A loop, because lists can be long. */
+    private Term logic(List<Term> terms, Boolean deciding) {
+        Term[] operands = terms.stream().map(this::condition).toArray(Term[]::new);
         return new Term(Kind.BOOLEAN, false, x -> {
-            Object l = a.get(x); if (deciding.equals(l)) return l;
-            Object r = b.get(x); if (deciding.equals(r)) return r;
-            return l == null ? null : r;
+            boolean unknown = false;
+            for (Term operand : operands) {
+                Object value = operand.get(x);
+                if (deciding.equals(value)) return value;
+                unknown |= value == null;
+            }
+            return unknown ? null : !deciding;
         });
     }
     private static Term negate(Term term) { return new Term(Kind.BOOLEAN, false, x -> { Object v = term.get(x); return v == null ? null : !(Boolean) v; }); }
@@ -100,11 +116,11 @@ final class SqlCondition {
         Term result;
         if (accept("BETWEEN")) {
             Term low = sum(); require("AND"); Term high = sum();
-            result = logic(compare(left, ">=", low), compare(left, "<=", high), Boolean.FALSE);
+            result = logic(List.of(compare(left, ">=", low), compare(left, "<=", high)), Boolean.FALSE);
         } else if (accept("IN")) {
-            require("("); result = compare(left, "=", sum());
-            while (accept(",")) result = logic(result, compare(left, "=", sum()), Boolean.TRUE);
-            require(")");
+            List<Term> matches = new ArrayList<>(); require("(");
+            do { matches.add(compare(left, "=", sum())); } while (accept(",")); require(")");
+            result = logic(matches, Boolean.TRUE);
         } else if (accept("LIKE")) result = like(left, sum(), accept("ESCAPE") ? sum() : null);
         else {
             if (negated) throw invalid("NOT requires BETWEEN, IN or LIKE");
@@ -135,14 +151,15 @@ final class SqlCondition {
             int number;
             try { number = Integer.parseInt(token.substring(1)); } catch (NumberFormatException e) { throw invalid("Invalid parameter"); }
             if (number >= parameters.size()) throw invalid("Missing parameter " + token);
-            return literal(parameters.get(number));
+            String text = parameters.get(number); Term value = literal(text, true);
+            return text.startsWith("'") ? value : new Term(value.kind, null, value.integral, true, null, text, value.value);
         }
         char first = token.charAt(0);
-        if (first == '\'' || first == '.' || first >= '0' && first <= '9' || token.equalsIgnoreCase("TRUE") || token.equalsIgnoreCase("FALSE")) return literal(token);
+        if (first == '\'' || first == '.' || first >= '0' && first <= '9' || token.equalsIgnoreCase("TRUE") || token.equalsIgnoreCase("FALSE")) return literal(token, false);
         if (!Character.isLetter(first) && first != '_') throw invalid("Unexpected token");
         return next("(") ? call(token.toUpperCase(Locale.ROOT)) : field(token);
     }
-    private Term literal(String token) {
+    private Term literal(String token, boolean parameter) {
         if (token.startsWith("'")) {
             if (token.length() < 2 || !token.endsWith("'")) throw invalid("Unterminated string literal");
             return Term.constant(Kind.STRING, false, token.substring(1, token.length() - 1).replace("''", "'"));
@@ -155,7 +172,10 @@ final class SqlCondition {
         }
         BigDecimal value;
         try { value = new BigDecimal(token); } catch (NumberFormatException e) { return Term.constant(Kind.STRING, false, token); }
-        if (Math.abs((long) value.scale()) > 100_000) throw invalid("Number out of range"); // Arithmetic would overflow the exponent.
+        if (Math.abs((long) value.scale()) > 100_000) { // Arithmetic would overflow the exponent.
+            if (parameter) return Term.constant(Kind.STRING, false, token);
+            throw invalid("Number out of range");
+        }
         return Term.constant(Kind.NUMBER, false, value);
     }
     private Term call(String function) {
@@ -183,8 +203,9 @@ final class SqlCondition {
         return result;
     }
     private Term text(Term term, String function, Function<String,Object> operation) {
-        if (term.kind != Kind.STRING) throw invalid(function + " requires a string");
-        return new Term(Kind.STRING, false, x -> { Object v = term.get(x); return v == null ? null : operation.apply((String) v); });
+        Term argument = term.string();
+        if (argument.kind != Kind.STRING) throw invalid(function + " requires a string");
+        return new Term(Kind.STRING, false, x -> { Object v = argument.get(x); return v == null ? null : operation.apply((String) v); });
     }
 
     private Term field(String path) {
@@ -196,7 +217,7 @@ final class SqlCondition {
             catch (NoSuchMethodException e) {
                 if (path.equalsIgnoreCase("NULL")) throw invalid("Use IS NULL");
                 if (path.indexOf('[') >= 0) throw invalid("Unknown field " + path);
-                return new Term(Kind.STRING, null, false, true, path, x -> path);
+                return new Term(Kind.STRING, null, false, true, path, null, x -> path);
             }
             unsigned = accessor.isAnnotationPresent(Unsigned.class); current = accessor.getGenericReturnType();
             steps.add(value -> invoke(accessor, value));
@@ -214,7 +235,7 @@ final class SqlCondition {
             : result.isEnum() ? Kind.ENUM : result.isPrimitive() || Number.class.isAssignableFrom(result) ? Kind.NUMBER
             : element(current) != null ? Kind.COLLECTION : Kind.OTHER;
         boolean integral = kind == Kind.NUMBER && result != float.class && result != Float.class && result != double.class && result != Double.class;
-        return new Term(kind, result, integral, false, null, x -> {
+        return new Term(kind, result, integral, false, null, null, x -> {
             Object value = x;
             for (var step : steps) if ((value = step.apply(value)) == null) return null;
             return convert(value, bits);
@@ -305,6 +326,7 @@ final class SqlCondition {
 
     private Term known(Term term) { if (term.name != null) throw invalid("Unknown field " + term.name + "; strings need single quotes"); return term; }
     private Term compare(Term left, String operator, Term right) {
+        if (left.kind == Kind.STRING) right = right.string(); else if (right.kind == Kind.STRING) left = left.string();
         Term a = known(enumerator(left, right)), b = known(enumerator(right, left)); Comparator<Object> order;
         if (a.kind.compareTo(Kind.COLLECTION) >= 0 || b.kind.compareTo(Kind.COLLECTION) >= 0) throw invalid("A scalar field is required");
         if (a.kind == Kind.ENUM && (b.kind == Kind.NUMBER || a.type == b.type) || b.kind == Kind.ENUM && a.kind == Kind.NUMBER) {
@@ -337,7 +359,7 @@ final class SqlCondition {
     private Term enumerator(Term term, Term other) {
         if (term.kind != Kind.STRING || !term.constant || other.kind != Kind.ENUM) return term;
         String text = (String) term.get(null);
-        for (Object value : other.type.getEnumConstants()) if (name(value).equals(text)) return new Term(Kind.ENUM, other.type, false, true, null, x -> value);
+        for (Object value : other.type.getEnumConstants()) if (name(value).equals(text)) return new Term(Kind.ENUM, other.type, false, true, null, null, x -> value);
         throw invalid("Unknown enumerator " + text);
     }
     private static Term ordinal(Term term) {
@@ -350,27 +372,31 @@ final class SqlCondition {
 
     // Patterns are code points, with these values for the wildcards.
     private static final int ANY = -1, ONE = -2;
-    private Term like(Term left, Term right, Term escape) {
-        known(left); known(right);
+    private Term like(Term value, Term wildcards, Term escape) {
+        Term left = known(value).string(), right = known(wildcards).string();
         if (left.kind != Kind.STRING || right.kind != Kind.STRING) throw invalid("LIKE requires string operands");
         int mark = Integer.MIN_VALUE;
         if (escape != null) {
-            known(escape);
+            escape = known(escape).string();
             if (escape.kind != Kind.STRING || !escape.constant || ((String) escape.get(null)).codePointCount(0, ((String) escape.get(null)).length()) != 1) throw invalid("ESCAPE requires one character");
             mark = ((String) escape.get(null)).codePointAt(0);
         }
         int escaped = mark;
         int[] fixed = right.constant ? pattern((String) right.get(null), escaped) : null;
+        if (right.constant && fixed == null) throw invalid("Invalid escape in LIKE pattern");
         return new Term(Kind.BOOLEAN, false, x -> {
-            Object value = left.get(x), text = right.get(x);
-            return value == null || text == null ? null : (Object) matches(((String) value).codePoints().toArray(), fixed != null ? fixed : pattern((String) text, escaped));
+            Object content = left.get(x), text = right.get(x);
+            if (content == null || text == null) return null;
+            int[] pattern = fixed != null ? fixed : pattern((String) text, escaped);
+            return pattern == null ? null : (Object) matches(((String) content).codePoints().toArray(), pattern);
         });
     }
+    /** Null if the text has an invalid escape. A sample can contain such a pattern, so that is not an error of the filter. */
     private static int[] pattern(String text, int escape) {
         int[] source = text.codePoints().toArray(), result = new int[source.length]; int length = 0;
         for (int i = 0; i < source.length; i++) {
             if (source[i] == escape) {
-                if (++i == source.length || source[i] != '%' && source[i] != '_' && source[i] != escape) throw new IllegalArgumentException("Invalid escape in LIKE pattern");
+                if (++i == source.length || source[i] != '%' && source[i] != '_' && source[i] != escape) return null;
                 result[length++] = source[i];
             } else result[length++] = source[i] == '%' ? ANY : source[i] == '_' ? ONE : source[i];
         }
