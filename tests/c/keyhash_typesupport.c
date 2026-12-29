@@ -129,17 +129,21 @@ static void compare(dds_entity_t participant, const dds_topic_descriptor_t *desc
   compare(participant, &KeyHash_##type##_desc, #type, &sample, keyed, reversible, DDS_DATA_REPRESENTATION_XCDR1, NULL); \
   compare(participant, &KeyHash_##type##_desc, #type, &sample, keyed, reversible, DDS_DATA_REPRESENTATION_XCDR2, NULL); } while (0)
 /* The bytes that the specification requires, independent of any core. */
-#define SPECIFIED(type, hash, ...) do { KeyHash_##type sample = __VA_ARGS__; \
-  compare(participant, &KeyHash_##type##_desc, #type, &sample, true, true, DDS_DATA_REPRESENTATION_XCDR1, (const unsigned char *) hash); \
-  compare(participant, &KeyHash_##type##_desc, #type, &sample, true, true, DDS_DATA_REPRESENTATION_XCDR2, (const unsigned char *) hash); } while (0)
+#define SPECIFIED(type, reversible, hash, ...) do { KeyHash_##type sample = __VA_ARGS__; \
+  compare(participant, &KeyHash_##type##_desc, #type, &sample, true, reversible, DDS_DATA_REPRESENTATION_XCDR1, (const unsigned char *) hash); \
+  compare(participant, &KeyHash_##type##_desc, #type, &sample, true, reversible, DDS_DATA_REPRESENTATION_XCDR2, (const unsigned char *) hash); } while (0)
 
 int main(void) {
   dds_entity_t participant = dds_create_participant(111, NULL, NULL);
   if (participant < 0) { fprintf(stderr, "participant: %s\n", dds_strretcode(participant)); return 1; }
+  /* The examples of RTPS 2.5, 9.6.4.8, with the hashes printed there. The last two are MD5. */
+  SPECIFIED(Example1, true, "\x12\x34\x56\x78\0\0\0\0\0\0\0\0\0\0\0\0", {0x12345678, 10, 20});
+  SPECIFIED(Example2, false, "\xf9\x1a\x59\xe3\x2e\x45\x35\xd9\xa6\x9c\xd5\xd9\xf5\xb6\xe3\x6e", {"BLUE", 0x123456789abcdef0, 10, 20});
+  SPECIFIED(Example3, false, "\x37\x4b\x96\xe2\xe7\x27\x23\x7f\x01\x6c\xc4\xce\xbb\x6e\xb7\x1e", {"BLUE", {0x12345678, 10, 20}, 100, 200});
   /* 8-byte members are aligned to 4, short keys are padded with zeros and 16 bytes need no MD5. */
-  SPECIFIED(Padded, "\x01\x02\x03\x04\x11\x12\x13\x14\x15\x16\x17\x18\0\0\0\0", {0x01020304, 0x1112131415161718, 9});
-  SPECIFIED(Boundary, "\x01\x02\x03\x04\x11\x12\x13\x14\x15\x16\x17\x18\x21\x22\x23\x24", {0x01020304, 0x1112131415161718, 0x21222324, 9});
-  SPECIFIED(AppendablePadded, "\x01\x02\x03\x04\x11\x12\x13\x14\x15\x16\x17\x18\0\0\0\0", {0x01020304, 0x1112131415161718, 9});
+  SPECIFIED(Padded, true, "\x01\x02\x03\x04\x11\x12\x13\x14\x15\x16\x17\x18\0\0\0\0", {0x01020304, 0x1112131415161718, 9});
+  SPECIFIED(Boundary, true, "\x01\x02\x03\x04\x11\x12\x13\x14\x15\x16\x17\x18\x21\x22\x23\x24", {0x01020304, 0x1112131415161718, 0x21222324, 9});
+  SPECIFIED(AppendablePadded, true, "\x01\x02\x03\x04\x11\x12\x13\x14\x15\x16\x17\x18\0\0\0\0", {0x01020304, 0x1112131415161718, 9});
   BOTH(Small, true, true, {0x01020304, 9});
   BOTH(Padded, true, true, {0x01020304, 0x1112131415161718, 9});
   BOTH(Boundary, true, true, {0x01020304, 0x1112131415161718, 0x21222324, 9});

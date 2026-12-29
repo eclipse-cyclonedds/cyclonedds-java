@@ -39,4 +39,9 @@ module KeyHash {
   @mutable struct MutableSmall { @key @id(1) long a; @id(5) long value; };
   @mutable struct MutableText { @key @id(1) string a; @id(5) long value; };
   @final struct Keyless { long value; };
+  /* The examples of RTPS 2.5, 9.6.4.8. The last one orders its keys by member ID. */
+  @final struct Example1 { @key long id; long x; long y; };
+  @final struct Example2 { @key string<12> label; @key long long id; long x; long y; };
+  @mutable struct Example3Nested { @key long m_long; long u; long w; };
+  @mutable struct Example3 { @id(40) @key string<12> label; @id(30) @key Example3Nested m_nested; @id(20) long x; @id(10) long y; };
 };
