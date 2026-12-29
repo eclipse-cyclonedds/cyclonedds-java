@@ -27,13 +27,20 @@ final class ContentFilter {
         if (type.builtinKind != 0) throw Policies.unsupported("SQL predicates on built-in discovery data");
         this.type = type; this.expression = Objects.requireNonNull(expression, "Expression");
         this.parameters = List.copyOf(Objects.requireNonNull(parameters, "Parameters"));
-        condition = SqlCondition.compile(type.getType(), expression, this.parameters);
+        condition = compile(type.getType(), expression, this.parameters);
+    }
+    private static Function<Object,Object> compile(Class<?> type, String expression, List<String> parameters) {
+        try { return SqlCondition.compile(type, expression, parameters); }
+        catch (StackOverflowError error) { throw tooDeep(error); }
+    }
+    private static IllegalArgumentException tooDeep(StackOverflowError error) {
+        return new IllegalArgumentException("The filter expression is nested too deeply", error);
     }
     /** An unknown result does not match, as in SQL. */
     public boolean matches(byte[] cdr) {
         try { return Boolean.TRUE.equals(condition.apply(type.binding().codec().read(new CdrReader(cdr)))); }
         catch (RuntimeException error) { failure = error; return false; }
-        catch (StackOverflowError error) { failure = new IllegalArgumentException("The filter expression is nested too deeply", error); return false; }
+        catch (StackOverflowError error) { failure = tooDeep(error); return false; }
     }
     void checkFailure() {
         RuntimeException error = failure;

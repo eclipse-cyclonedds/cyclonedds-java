@@ -63,6 +63,21 @@ public final class ContentFilterTest {
         check(true, value, "id = 20 OR id = 1 AND id = 2"); check(false, value, "(id = 20 OR id = 1) AND id = 2");
         check(false, value, "NOT id = 20 AND id = 1"); check(true, value, "NOT (id = 20 AND id = 1)"); check(true, value, "NOT NOT id = 20");
         check(true, value, "id BETWEEN 1 AND 30 AND position.x = 3");
+        // The left operand is evaluated once: evaluating it for each bound doubles the time with every level.
+        String between = "id BETWEEN 0 AND 30";
+        for (int i = 0; i < 40; i++) between = "(" + between + ") BETWEEN TRUE AND TRUE";
+        check(true, value, between);
+        String in = "id IN (20)";
+        for (int i = 0; i < 40; i++) in = "(" + in + ") IN (FALSE, TRUE)";
+        check(true, value, in);
+        // A constant string on the left is an enumerator next to an enumeration.
+        for (String expression : List.of("'GREEN' BETWEEN color AND color", "GREEN BETWEEN color AND color", "%0 BETWEEN color AND color",
+                "'GREEN' IN (color)", "GREEN IN (color, color)", "%0 IN (color)")) check(true, value, expression, "GREEN");
+        check(false, value, "'RED' BETWEEN color AND color"); check(false, value, "RED IN (color, color)");
+        // A long list of quotes is not nesting.
+        check(false, value, "label = '" + "''".repeat(100_000) + "'");
+        // Too deep to compile is an error of the filter.
+        for (String deep : List.of("NOT ".repeat(100_000) + "active", "(".repeat(100_000) + "active" + ")".repeat(100_000))) rejects(Telemetry.class, "nested too deeply", deep);
     }
     private static void operands() {
         var value = telemetry();

@@ -63,12 +63,14 @@ sensitive.
   index: ``position.x``, ``path[0].x``, ``grid[1][2]``.
 * Literals: integers (also ``0x1F``), decimals, ``TRUE``, ``FALSE``, strings, always in
   single quotes, with ``''`` for a quote, enumerators, and ``%n`` parameters.
-  A parameter value does not need quotes: next to a string it is always text.
+  A parameter value does not need quotes: next to a string or a ``char`` field it is
+  always text, also if it looks like a number.
 * Comparisons: ``= != <> < <= > >=``, ``BETWEEN``, ``IN``, ``LIKE`` with the wildcards
   ``%`` and ``_``, combined with ``AND``, ``OR``, ``NOT`` and parentheses.
 
 Enumerations compare by their IDL value, with enumerators of their own type or with
-integers.
+integers. Earlier versions compared them by name, so that ``<``, ``>`` and ``BETWEEN``
+on an enumeration can give other results than before.
 
 The following SQL is an extension. Other DDS implementations may not accept it:
 
