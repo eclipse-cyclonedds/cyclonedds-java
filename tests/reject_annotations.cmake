@@ -49,4 +49,9 @@ reject_text(BranchCollision "${JAVA_NAMES} module M { @final union Item switch (
   "naming collision between union branches")
 reject_text(MemberCollision "${JAVA_NAMES} module M { @final struct Item { long my_value; long myValue; }; };"
   "naming collision between my_value and myValue")
+# These are finite as double, but would become infinite in the type of the member.
+reject_text(FloatMaximum "module M { @final struct Item { @max(1e300) float x; }; };" "maximum bound does not fit in float")
+reject_text(FloatMinimum "module M { @final struct Item { @range(min=-1e300, max=1) float x; }; };" "minimum bound does not fit in float")
+reject_text(FloatBranch "module M { @final union Item switch (long) { case 1: @max(1e39) float x; }; };"
+  "maximum bound does not fit in float")
 reject_text(NoTypeInformation "module M { @final struct Item { long x; }; };" "XTypes type information is required; do not pass -t" -t)

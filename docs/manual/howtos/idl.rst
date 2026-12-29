@@ -192,7 +192,8 @@ The backend supports the following annotations for its implemented type mappings
 * ``@key`` and ``@must_understand`` control keys and mutable member handling.
 * ``@default``, ``@default_literal`` and ``@value`` determine defaults and enum values.
 * ``@min``, ``@max`` and ``@range`` validate setters, including unsigned storage
-  patterns. ``@unit`` has no Java representation change.
+  patterns. A bound that does not fit in a ``float`` or ``double`` member is
+  rejected. ``@unit`` has no Java representation change.
 * Enum ``@bit_bound`` selects 8/16/32-bit XCDR2 storage while preserving a Java enum.
 * User-defined scalar/string/enum annotations map to runtime Java annotations on
   classes, fields, accessors, enum constants and module packages. Each annotation
