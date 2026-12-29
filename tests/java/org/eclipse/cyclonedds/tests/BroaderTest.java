@@ -81,6 +81,8 @@ public final class BroaderTest {
         // Java serialization depends on the field names, so only fields that have to are renamed.
         assert keeper.Holder.class.getDeclaredField("kept").getType() == int.class;
         assert descendant.Leaf.class.getDeclaredField("ancestor").getType() == int.class;
+        for (var type : new Class<?>[]{silent.Outer.class, silent.Skipped.class}) assert type.getDeclaredField("quiet").getType() == int.class;
+        assert apart.Constants.color == hidden.Color.GREEN;
         var namespaceNames = new Naming._java("org", "java", 2, 3, 4, 5, 6, 7);
         assert namespaceNames.get__org().equals("org") && namespaceNames.get_text().equals("java");
         assert roundtrip(Naming.RuntimePrefixes.codec(), new Naming.RuntimePrefixes("java", "org", 9)).get__java().equals("java");

@@ -78,3 +78,11 @@ module MemberUnion {
     default: @java_mapping(string_type="java.lang.StringBuffer") string text;
   };
 };
+// The blocks of a module share their package and its annotations.
+module Twice {
+  @annotation Label { string value; };
+  @Label("one") module Nested { @final struct First { long a; }; };
+};
+module Twice {
+  @Label("two") module Nested { @final struct Second { long a; }; };
+};

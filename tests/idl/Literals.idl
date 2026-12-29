@@ -85,3 +85,6 @@ module LITERALS_MAPPED {
   @final union named_choice switch (uint8) { case 200: @min(1) unsigned long first_number; case 3: string class; default: long discriminator; };
   const unsigned long long huge_value = 18446744073709551615;
 };
+// The constants of all blocks of a module belong to one class.
+module Reopened { const long FIRST = 1; module Inner { const long THIRD = 3; }; };
+module Reopened { const long SECOND = 2; module Inner { const long FOURTH = 4; }; };

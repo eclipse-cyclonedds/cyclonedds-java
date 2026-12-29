@@ -671,7 +671,7 @@ static bool names_package(const void *spec, const char *package) {
   free(name); return found;
 }
 /* The key copies name the codec of a union, also of one deep inside nested structures. This walks them as
-   emit_key_copies does, but counts every union, whatever its discriminator. */
+   emit_key_copies does. */
 static bool key_names_package(const idl_pstate_t *pstate, const idl_struct_t *topic, const idl_struct_t *node,
     const idl_node_t **nodes, size_t count, const char *package) {
   for (const idl_member_t *m = node->members; m; m = idl_next(m))
@@ -682,7 +682,8 @@ static bool key_names_package(const idl_pstate_t *pstate, const idl_struct_t *to
       if (idl_is_topic_key(topic, pstate->keylists, &path, &order) == IDL_KEYTYPE_NONE) continue;
       struct array_shape array = shape(member_spec(m, d));
       if (array.count) continue;
-      if (idl_is_union(array.base) && names_package(array.base, package)) return true;
+      if (idl_is_union(array.base) && ((const idl_union_t *) array.base)->switch_type_spec->key.value
+          && names_package(array.base, package)) return true;
       if (idl_is_struct(array.base) && count + 3 < 128) {
         nodes[count + 2] = (const idl_node_t *) array.base;
         if (key_names_package(pstate, topic, array.base, nodes, count + 3, package)) return true;
@@ -700,8 +701,16 @@ static const char *field_prefix(const idl_pstate_t *pstate, const idl_struct_t *
   const idl_node_t *nodes[128] = {(const idl_node_t *) node};
   if (key_names_package(pstate, node, node, nodes, 1, member)) return "$f_";
   for (size_t i = 0; i < count; i++) {
-    if (names_package(member_spec(fields[i].member, fields[i].decl), member)) return "$f_";
-    /* Enum values in annotations are expressions too. */
+    const idl_member_t *m = fields[i].member;
+    const bool own = idl_parent(&m->node) == (const void *) node;
+    const void *spec = member_spec(m, fields[i].decl);
+    /* The codec covers the inherited members too. It skips non-serialized ones, whose default is only an
+       expression if it is an enum value. */
+    if (!non_serialized(&m->node)) {
+      if (names_package(spec, member)) return "$f_";
+    } else if (own && !m->optional.value && idl_is_enum(shape(spec).base) && names_package(spec, member)) return "$f_";
+    /* Only own members have annotations in the class. Enum values in them are expressions too. */
+    if (!own) continue;
     for (const idl_annotation_appl_t *a = fields[i].member->node.annotations; a; a = idl_next(a)) {
       if (a->annotation->callback || strcmp(idl_identifier(a->annotation), "java_mapping") == 0) continue;
       for (const idl_annotation_appl_param_t *arg = a->parameters; arg; arg = idl_next(arg))
@@ -1181,22 +1190,59 @@ static const char *constants_container(const idl_node_t *node) {
   const idl_literal_t *option = mapping_option(node, "constants_container");
   return option ? option->value.str : "Constants";
 }
+/* The declarations of all modules in declaration order: a module can be declared in several blocks, which share
+   their package and classes. */
+struct declarations { const idl_node_t **items; size_t count, capacity; };
+static bool collect_declarations(const idl_node_t *nodes, struct declarations *list) {
+  for (const idl_node_t *n = nodes; n; n = n->next) {
+    if (list->count == list->capacity) {
+      size_t capacity = list->capacity ? 2 * list->capacity : 64;
+      const idl_node_t **items = realloc(list->items, capacity * sizeof(*items));
+      if (!items) return false;
+      list->items = items; list->capacity = capacity;
+    }
+    list->items[list->count++] = n;
+    if (idl_is_module(n) && !collect_declarations(((const idl_module_t *) n)->definitions, list)) return false;
+  }
+  return true;
+}
+/* Whether two names are in the same Java package. */
+static bool same_package(const idl_node_t *a, const idl_node_t *b) {
+  if (!a || !b) return !a && !b;
+  char *x = qualified(a, ".", true), *y = qualified(b, ".", true);
+  if (!x || !y) allocation_failed = true;
+  const bool same = x && y && strcmp(x, y) == 0;
+  free(x); free(y); return same;
+}
+/* Whether two constants belong to the same Java class. */
+static bool same_container(const idl_node_t *a, const idl_node_t *b) {
+  return strcmp(constants_container(a), constants_container(b)) == 0 && same_package(a->parent, b->parent);
+}
 /* Whether a constant of the same class hides the package of this enum. */
-static bool hidden_by_constant(const void *spec, const idl_node_t *nodes, const char *container) {
-  for (const idl_node_t *c = nodes; c; c = c->next)
-    if (idl_is_const(c) && strcmp(constants_container(c), container) == 0 && names_package(spec, mapped_name(c))) return true;
+static bool hidden_by_constant(const void *spec, const idl_node_t *constant, const struct declarations *list) {
+  for (size_t i = 0; i < list->count; i++)
+    if (idl_is_const(list->items[i]) && same_container(list->items[i], constant)
+        && names_package(spec, mapped_name(list->items[i]))) return true;
   return false;
 }
-static idl_retcode_t emit_constants(const idl_pstate_t *pstate, const idlc_generator_config_t *config, const idl_node_t *nodes) {
-  for (const idl_node_t *n = nodes; n; n = n->next) {
+static idl_retcode_t emit_constants(const idl_pstate_t *pstate, const idlc_generator_config_t *config, const struct declarations *list) {
+  for (size_t i = 0; i < list->count; i++) {
+    const idl_node_t *n = list->items[i];
     if (!idl_is_const(n)) continue;
     const char *container = constants_container(n);
     if (!*container || !isalpha((unsigned char) *container)) return IDL_RETCODE_BAD_PARAMETER;
     for (const char *c = container; *c; c++) if (!isalnum((unsigned char) *c) && *c != '_') return IDL_RETCODE_BAD_PARAMETER;
     bool emitted = false;
-    for (const idl_node_t *prev = nodes; prev != n; prev = prev->next)
-      if (idl_is_const(prev) && strcmp(constants_container(prev), container) == 0) emitted = true;
+    for (size_t j = 0; j < i && !emitted; j++) emitted = idl_is_const(list->items[j]) && same_container(list->items[j], n);
     if (emitted) continue;
+    /* The type can be in another block of the module than the constant. */
+    for (size_t j = 0; j < list->count; j++) {
+      const idl_node_t *type = list->items[j];
+      if (!idl_is_const(type) && !idl_is_module(type) && !idl_is_typedef(type) && !idl_is_forward(type)
+          && strcmp(mapped_name(type), container) == 0 && same_package(type->parent, n->parent)) {
+        fprintf(stderr, "idljava: naming collision with constants container %s\n", container); return IDL_RETCODE_SEMANTIC_ERROR;
+      }
+    }
     char *path = n->parent ? qualified(n->parent, "/", true) : NULL;
     char *pkg = n->parent ? qualified(n->parent, ".", true) : NULL;
     if (n->parent && (!path || !pkg)) { free(path); free(pkg); return IDL_RETCODE_NO_MEMORY; }
@@ -1213,12 +1259,13 @@ static idl_retcode_t emit_constants(const idl_pstate_t *pstate, const idlc_gener
         emit_header(out, pstate, n, file);
         if (pkg && *pkg) fprintf(out, "package %s;\n", pkg);
         fprintf(out, "public final class %s {\n    private %s() {}\n", container, container);
-        for (const idl_node_t *c = n; c; c = c->next) if (idl_is_const(c) && strcmp(constants_container(c), container) == 0) {
+        for (size_t j = i; j < list->count; j++) if (idl_is_const(list->items[j]) && same_container(list->items[j], n)) {
+          const idl_node_t *c = list->items[j];
           mapping_context = c; const idl_const_t *value = (const idl_const_t *) c;
           fputs("    public static final ", out); emit_type(out, value->type_spec);
           fprintf(out, " %s = ", mapped_name(c));
           const void *type = shape(value->type_spec).base;
-          if (idl_is_enum(type) && idl_is_enumerator(value->const_expr) && hidden_by_constant(value->type_spec, n, container)) {
+          if (idl_is_enum(type) && idl_is_enumerator(value->const_expr) && hidden_by_constant(value->type_spec, n, list)) {
             /* Fields hide packages from expressions, but not from the name before ".class". */
             char *q = qualified(type, ".", true);
             if (!q) allocation_failed = true;
@@ -1236,34 +1283,48 @@ static idl_retcode_t emit_constants(const idl_pstate_t *pstate, const idlc_gener
   return IDL_RETCODE_OK;
 }
 
+static bool annotated_module(const idl_node_t *node) {
+  if (!idl_is_module(node)) return false;
+  for (const idl_annotation_appl_t *a = node->annotations; a; a = (const idl_annotation_appl_t *) a->node.next)
+    if (!a->annotation->callback && strcmp(idl_identifier(a->annotation), "java_mapping") != 0) return true;
+  return false;
+}
+/* A package has one package-info.java, with the annotations of all blocks of its module. */
+static idl_retcode_t emit_packages(const idl_pstate_t *pstate, const idlc_generator_config_t *config, const struct declarations *list) {
+  for (size_t i = 0; i < list->count; i++) {
+    const idl_node_t *node = list->items[i];
+    if (!annotated_module(node)) continue;
+    bool emitted = false;
+    for (size_t j = 0; j < i && !emitted; j++) emitted = annotated_module(list->items[j]) && same_package(list->items[j], node);
+    if (emitted) continue;
+    char *path = qualified(node, "/", true), *pkg = qualified(node, ".", true);
+    if (!path || !pkg) { free(path); free(pkg); return IDL_RETCODE_NO_MEMORY; }
+    size_t n = strlen(config->output_dir ? config->output_dir : ".") + strlen(path) + 25;
+    char *file = malloc(n);
+    if (!file) { free(path); free(pkg); return IDL_RETCODE_NO_MEMORY; }
+    snprintf(file, n, "%s/%s", config->output_dir ? config->output_dir : ".", path);
+    idl_retcode_t result = idl_mkpath(file);
+    if (result == IDL_RETCODE_OK) {
+      strcat(file, "/package-info.java"); FILE *package = fopen(file, "w");
+      if (!package) result = IDL_RETCODE_NO_ACCESS;
+      else {
+        mapping_context = node; emit_header(package, pstate, node, file);
+        for (size_t j = i; j < list->count; j++)
+          if (annotated_module(list->items[j]) && same_package(list->items[j], node)) emit_annotations(package, list->items[j]);
+        fprintf(package, "package %s;\n", pkg);
+        bool failed = ferror(package) != 0; if (fclose(package) != 0) failed = true;
+        if (failed) result = IDL_RETCODE_NO_ACCESS;
+      }
+    }
+    free(file); free(path); free(pkg); if (result != IDL_RETCODE_OK) return result;
+  }
+  return IDL_RETCODE_OK;
+}
 static idl_retcode_t emit_nodes(const idl_pstate_t *pstate, const idlc_generator_config_t *config, const idl_node_t *nodes) {
-  idl_retcode_t constants_result = emit_constants(pstate, config, nodes);
-  if (constants_result != IDL_RETCODE_OK) return constants_result;
   for (const idl_node_t *node = nodes; node; node = node->next) {
     mapping_context = node;
     if (!validate_annotations(node)) return IDL_RETCODE_UNSUPPORTED;
     if (idl_is_module(node)) {
-      bool annotated = false;
-      for (const idl_annotation_appl_t *a = node->annotations; a; a = (const idl_annotation_appl_t *) a->node.next)
-        if (!a->annotation->callback && strcmp(idl_identifier(a->annotation), "java_mapping") != 0) annotated = true;
-      if (annotated) {
-        char *path = qualified(node, "/", true), *pkg = qualified(node, ".", true);
-        if (!path || !pkg) { free(path); free(pkg); return IDL_RETCODE_NO_MEMORY; }
-        size_t n = strlen(config->output_dir ? config->output_dir : ".") + strlen(path) + 25;
-        char *file = malloc(n);
-        if (!file) { free(path); free(pkg); return IDL_RETCODE_NO_MEMORY; }
-        snprintf(file, n, "%s/%s", config->output_dir ? config->output_dir : ".", path);
-        idl_retcode_t result = idl_mkpath(file);
-        if (result == IDL_RETCODE_OK) {
-          strcat(file, "/package-info.java"); FILE *package = fopen(file, "w");
-          if (!package) result = IDL_RETCODE_NO_ACCESS;
-          else { emit_header(package, pstate, node, file); emit_annotations(package, node); fprintf(package, "package %s;\n", pkg);
-            bool failed = ferror(package) != 0; if (fclose(package) != 0) failed = true;
-            if (failed) result = IDL_RETCODE_NO_ACCESS;
-          }
-        }
-        free(file); free(path); free(pkg); if (result != IDL_RETCODE_OK) return result;
-      }
       idl_retcode_t rc = emit_nodes(pstate, config, ((const idl_module_t *) node)->definitions);
       if (rc != IDL_RETCODE_OK) return rc;
       continue;
@@ -1332,7 +1393,12 @@ idl_retcode_t generate(const idl_pstate_t *pstate, const idlc_generator_config_t
     return IDL_RETCODE_UNSUPPORTED;
   }
   allocation_failed = false;
-  idl_retcode_t rc = unique_names(pstate->root) ? emit_nodes(pstate, config, pstate->root) : IDL_RETCODE_SEMANTIC_ERROR;
+  idl_retcode_t rc = unique_names(pstate->root) ? IDL_RETCODE_OK : IDL_RETCODE_SEMANTIC_ERROR;
+  struct declarations list = {0};
+  if (rc == IDL_RETCODE_OK) rc = collect_declarations(pstate->root, &list) ? emit_constants(pstate, config, &list) : IDL_RETCODE_NO_MEMORY;
+  if (rc == IDL_RETCODE_OK) rc = emit_packages(pstate, config, &list);
+  free(list.items);
+  if (rc == IDL_RETCODE_OK) rc = emit_nodes(pstate, config, pstate->root);
   while (escaped_names) {
     struct escaped_name *entry = escaped_names;
     escaped_names = entry->next;

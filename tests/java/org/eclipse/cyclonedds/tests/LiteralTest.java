@@ -79,6 +79,8 @@ public final class LiteralTest {
         var wide = new ByWide(); wide.set_number(1); assert wide.get_discriminator() == -1L; roundtrip(ByWide.codec(), wide);
     }
     private static void constants() {
+        assert Reopened.Constants.FIRST == 1 && Reopened.Constants.SECOND == 2;
+        assert Reopened.Inner.Constants.THIRD == 3 && Reopened.Inner.Constants.FOURTH == 4;
         assert Literals.Constants.FAVOURITE == Level.HIGH && Literals.Constants.MASK == (byte) 0xf0 && Literals.Constants.MARK == 'q';
         assert Literals.Constants.HUGE_VALUE == -1L && Literals.Constants.NEGATIVE == -5L && Literals.Constants.HALF == 0.5f && Literals.Constants.WHOLE == 3.0;
         assert Literals.Constants.GREETING.equals("hi \"there\"");

@@ -106,3 +106,14 @@ module nesting {
 module CODEC { enum Kind { ONE }; };
 module TYPE { enum Kind { ONE }; };
 module statics { @final struct Both { ::CODEC::Kind CODEC; ::TYPE::Kind TYPE; }; };
+// A constant hides a package also from the constants of another block of its module.
+module apart { const long hidden = 1; };
+module apart { const ::hidden::Color color = ::hidden::GREEN; };
+// These classes never use the name of the module, so that their members keep it.
+module quiet { union Pick switch (long) { case 1: long x; }; struct Item { long a; }; enum Kind { ONE }; };
+module silent {
+  struct Inner { @key ::quiet::Pick pick; };
+  struct Outer { @key Inner inner; long quiet; };
+  struct Skipped { @non_serialized ::quiet::Item item; long quiet; };
+  struct Base { ::quiet::Kind kind; };
+};
