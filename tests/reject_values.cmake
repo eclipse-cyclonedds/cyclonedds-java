@@ -34,9 +34,10 @@ set(HIDDEN "in annotation Tag with a package or type that it uses")
 reject(HidingConstant M/Tag "module M { @annotation Tag { enum Level { LOW, HIGH }; const long M = 1; Level level_name default HIGH; }; };" "naming collision of M ${HIDDEN}")
 reject(HidingFlags M/Tag "module M { @annotation Tag { bitmask M { ONE }; const M ALL = 1; }; };" "naming collision of M ${HIDDEN}")
 reject(HidingEnum M/Tag "module M { @annotation Tag { enum M { ONE }; M value; }; };" "naming collision of M ${HIDDEN}")
-reject(HidingOther M/Tag "module N { enum E { ONE }; }; module M { @annotation Tag { const long N = 1; ::N::E value; }; };" "naming collision of N ${HIDDEN}")
+reject(HidingOther M/Tag "module N { enum E { ONE }; }; module M { @annotation Tag { const long N = 1; ::N::E value default ::N::ONE; }; };" "naming collision of N ${HIDDEN}")
 
 reject(LongDouble M/Constants "module M { const long double PI = 3; };" "constant PI ${TYPE}")
+reject(SecondLongDouble M/Constants "module M { const long OK = 1; const long double PI = 3; };" "constant PI ${TYPE}")
 reject(LongDoubleMember M/Tag "module M { typedef long double Wide; @annotation Tag { const Wide PI = 3; long value; }; };" "constant PI ${TYPE}")
 
 set(FLAGS "bitmask Flag { FIRST, SECOND }; @annotation Tag { Flag value; };")
