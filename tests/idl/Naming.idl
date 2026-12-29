@@ -82,7 +82,7 @@ module shadow {
 
 // A constant named like a module hides its package from the other constants of the class.
 module hidden { enum Color { RED, GREEN }; };
-module hiding { const long hidden = 1; const ::hidden::Color color = ::hidden::GREEN; };
+module concealing { const long hidden = 1; const ::hidden::Color color = ::hidden::GREEN; };
 // A derived class refers to the module of its base, and annotations to the module of their enum values.
 module ancestor { @appendable struct Root { long a; }; enum Mood { CALM, ANGRY }; };
 module descendant {
