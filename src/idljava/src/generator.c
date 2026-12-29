@@ -670,18 +670,42 @@ static bool names_package(const void *spec, const char *package) {
   const bool found = strncmp(name, package, length) == 0 && name[length] == '.';
   free(name); return found;
 }
+/* The key copies name the codec of a union, also of one deep inside nested structures. This walks them as
+   emit_key_copies does, but counts every union, whatever its discriminator. */
+static bool key_names_package(const idl_pstate_t *pstate, const idl_struct_t *topic, const idl_struct_t *node,
+    const idl_node_t **nodes, size_t count, const char *package) {
+  for (const idl_member_t *m = node->members; m; m = idl_next(m))
+    for (const idl_declarator_t *d = m->declarators; d; d = idl_next(d)) {
+      nodes[count] = &m->node; nodes[count + 1] = &d->node;
+      idl_path_t path = {.length = count + 2, .nodes = nodes};
+      uint32_t order;
+      if (idl_is_topic_key(topic, pstate->keylists, &path, &order) == IDL_KEYTYPE_NONE) continue;
+      struct array_shape array = shape(member_spec(m, d));
+      if (array.count) continue;
+      if (idl_is_union(array.base) && names_package(array.base, package)) return true;
+      if (idl_is_struct(array.base) && count + 3 < 128) {
+        nodes[count + 2] = (const idl_node_t *) array.base;
+        if (key_names_package(pstate, topic, array.base, nodes, count + 3, package)) return true;
+      }
+    }
+  return false;
+}
 /* A field hides a package of the same name from the expressions of its class. It needs another name if the class
-   refers to such a package, IDL names have no '$'. Other fields keep theirs, which Java serialization depends on. */
-static const char *field_prefix(const idl_struct_t *node, const struct java_field *fields, size_t count, const char *member) {
-  for (const idl_struct_t *s = node; s->inherit_spec; s = s->inherit_spec->base)
-    if (names_package(s->inherit_spec->base, member)) return "$";
+   refers to such a package. Other fields keep theirs, which Java serialization depends on. IDL names have no '$', and no
+   generated name starts with this prefix. */
+static const char *field_prefix(const idl_pstate_t *pstate, const idl_struct_t *node, const struct java_field *fields,
+    size_t count, const char *member) {
+  /* Only the direct base is named, others matter through the types of their members. */
+  if (node->inherit_spec && names_package(node->inherit_spec->base, member)) return "$f_";
+  const idl_node_t *nodes[128] = {(const idl_node_t *) node};
+  if (key_names_package(pstate, node, node, nodes, 1, member)) return "$f_";
   for (size_t i = 0; i < count; i++) {
-    if (names_package(member_spec(fields[i].member, fields[i].decl), member)) return "$";
+    if (names_package(member_spec(fields[i].member, fields[i].decl), member)) return "$f_";
     /* Enum values in annotations are expressions too. */
     for (const idl_annotation_appl_t *a = fields[i].member->node.annotations; a; a = idl_next(a)) {
       if (a->annotation->callback || strcmp(idl_identifier(a->annotation), "java_mapping") == 0) continue;
       for (const idl_annotation_appl_param_t *arg = a->parameters; arg; arg = idl_next(arg))
-        if (idl_is_enum(resolved(arg->member->type_spec)) && names_package(arg->member->type_spec, member)) return "$";
+        if (idl_is_enum(resolved(arg->member->type_spec)) && names_package(arg->member->type_spec, member)) return "$f_";
     }
   }
   return "";
@@ -716,7 +740,7 @@ static idl_retcode_t emit_struct(FILE *out, const idl_pstate_t *pstate, const id
   for (size_t i = inherited; i < count; i++) {
     const idl_member_t *m = fields[i].member; const idl_declarator_t *d = fields[i].decl; mapping_context = &m->node;
     emit_annotations(out, &m->node);
-    fputs(non_serialized(&m->node) ? "    private transient " : "    private ", out); emit_member_type(out, m, d); fprintf(out, " %s%s = ", field_prefix(node, fields, count, mapped_name(d)), mapped_name(d));
+    fputs(non_serialized(&m->node) ? "    private transient " : "    private ", out); emit_member_type(out, m, d); fprintf(out, " %s%s = ", field_prefix(pstate, node, fields, count, mapped_name(d)), mapped_name(d));
     member_default(out, m, d); fputs(";\n", out);
   }
   fprintf(out, "    public %s() {}\n", name);
@@ -743,7 +767,7 @@ static idl_retcode_t emit_struct(FILE *out, const idl_pstate_t *pstate, const id
     const char *member = mapped_name(d);
     if (strcmp(mapped_name(d), idl_identifier(d)) != 0) { fputs("    @org.eclipse.cyclonedds.topic.IdlName(", out); java_string(out, idl_identifier(d)); fputs(")\n", out); }
     emit_unsigned_marker(out, spec);
-    fputs("    public ", out); emit_member_type(out, m, d); fprintf(out, " get_%s() { return %s%s; }\n", member, field_prefix(node, fields, count, member), member);
+    fputs("    public ", out); emit_member_type(out, m, d); fprintf(out, " get_%s() { return %s%s; }\n", member, field_prefix(pstate, node, fields, count, member), member);
     if (short_accessor(node, member)) { fputs("    public ", out); emit_member_type(out, m, d); fprintf(out, " %s() { return get_%s(); }\n", member, member); }
     fprintf(out, "    public void set_%s(", member); emit_member_type(out, m, d); fputs(" $value) {\n", out);
     bool ref = a.count || idl_is_string(type) || idl_type(type) == IDL_WSTRING || idl_is_sequence(type) || idl_is_struct(type) || idl_is_enum(type) || idl_is_bitmask(type) || idl_is_union(type) || (promote_width() && (idl_type(type) == IDL_UINT64 || idl_type(type) == IDL_ULLONG)) || m->external.value || m->optional.value;
@@ -756,7 +780,7 @@ static idl_retcode_t emit_struct(FILE *out, const idl_pstate_t *pstate, const id
     emit_range_check(out, spec, m->min.value, true);
     emit_range_check(out, spec, m->max.value, false);
     if (m->optional.value || m->external.value) fputs("        }\n", out);
-    fprintf(out, "        this.%s%s = $value;\n    }\n", field_prefix(node, fields, count, member), member);
+    fprintf(out, "        this.%s%s = $value;\n    }\n", field_prefix(pstate, node, fields, count, member), member);
     if (java_naming(&d->node)) {
       const char *suffix = transform_name(idl_identifier(d), 2);
       if (strcmp(suffix, "Class") == 0) suffix = "_Class";

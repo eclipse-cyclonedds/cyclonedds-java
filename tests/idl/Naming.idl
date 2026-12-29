@@ -87,10 +87,22 @@ module hiding { const long hidden = 1; const ::hidden::Color color = ::hidden::G
 module ancestor { @appendable struct Root { long a; }; enum Mood { CALM, ANGRY }; };
 module descendant {
   @appendable struct Branch : ::ancestor::Root { long b; };
+  // Branch is the only base that Leaf names, so that this member keeps its name.
   @appendable struct Leaf : Branch { long ancestor; };
+  @appendable struct Direct : ::ancestor::Root { long ancestor; };
   @annotation Tag { ::ancestor::Mood mood; };
   @final struct Tagged { @Tag(::ancestor::CALM) long ancestor; };
 };
 // A field that is named like a module keeps its name if its class does not refer to that module.
 module kept { @final struct Item { long a; }; };
 module keeper { @final struct Holder { long kept; }; };
+// The key copies of Outer name a union that none of its members has as type.
+module nested { @final union Pick switch (@key long) { case 1: long x; }; };
+module nesting {
+  @final struct Inner { @key ::nested::Pick pick; };
+  @final struct Outer { @key Inner inner; long nested; };
+};
+// Fields named like modules must not collide with the static fields of the generator.
+module CODEC { enum Kind { ONE }; };
+module TYPE { enum Kind { ONE }; };
+module statics { @final struct Both { ::CODEC::Kind CODEC; ::TYPE::Kind TYPE; }; };
