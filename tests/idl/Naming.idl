@@ -117,3 +117,10 @@ module silent {
   struct Skipped { @non_serialized ::quiet::Item item; long quiet; };
   struct Base { ::quiet::Kind kind; };
 };
+
+// A module that writes nothing has no package, so its name stays free for a class.
+module empty_package { module MyType { typedef long T; }; module Holder { typedef long T; }; };
+@java_mapping(constants_container="Holder")
+module empty_package { const long ONE = 1; };
+@java_mapping(apply_naming_convention=JAVA_NAMING_CONVENTION)
+module empty_package { @final struct my_type { long a; }; };
