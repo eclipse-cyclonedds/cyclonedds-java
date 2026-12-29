@@ -79,6 +79,10 @@ The following SQL is an extension. Other DDS implementations may not accept it:
 * ``ABS(n)``, ``MOD(a, b)`` for integers, ``UPPER(s)``, ``LOWER(s)``, ``CHAR_LENGTH(s)`` and
   ``CARDINALITY(c)``, the number of elements in an array or a sequence.
 * ``IS NULL`` and ``IS NOT NULL``, ``LIKE ... ESCAPE '!'``, and boolean fields as conditions.
+* ``!=``, the standard spelling being ``<>``, ``IN``, ``NOT IN``, ``NOT LIKE``, the
+  literals ``TRUE`` and ``FALSE``, and an ``L`` suffix on integers.
+* Comparisons without a field on either side, and fields or expressions as the bounds of
+  ``BETWEEN``.
 
 .. code-block:: sql
 
