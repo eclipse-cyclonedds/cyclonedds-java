@@ -83,6 +83,7 @@ module Literals {
   typedef unsigned long long Total;
   @final struct Counters { octet a; uint8 b; unsigned short c; unsigned long d; Total e; long negative; @external @default(1) unsigned long boxed; };
   @final struct MoreCounters : Counters { unsigned long extra; };
+  @final struct Tables { octet bytes[2]; sequence<unsigned long> totals; sequence<sequence<unsigned short> > nested; unsigned long grid[2][2]; @optional unsigned long maybe; @optional Corner corner; };
   // The last branch is promoted, the discriminator is not.
   @final union PartlyPromoted switch (unsigned long) {
     case 0: case 2147483647: unsigned short raw;

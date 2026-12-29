@@ -368,6 +368,9 @@ if(BUILD_TESTING)
     "-DIDLC=$<TARGET_FILE:CycloneDDS::idlc>" "-DBACKEND=$<TARGET_FILE:idljava>"
     "-DINPUT_DIR=${PROJECT_SOURCE_DIR}/tests/idl" "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/rejected-annotations"
     -P "${PROJECT_SOURCE_DIR}/tests/reject_annotations.cmake")
+  add_test(NAME reject-values COMMAND ${CMAKE_COMMAND}
+    "-DIDLC=$<TARGET_FILE:CycloneDDS::idlc>" "-DBACKEND=$<TARGET_FILE:idljava>"
+    "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/rejected-values" -P "${PROJECT_SOURCE_DIR}/tests/reject_values.cmake")
   add_test(NAME reject-unsupported-idl COMMAND ${CMAKE_COMMAND}
     "-DIDLC=$<TARGET_FILE:CycloneDDS::idlc>" "-DBACKEND=$<TARGET_FILE:idljava>"
     "-DINPUT=${PROJECT_SOURCE_DIR}/tests/idl/Unsupported.idl" "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/rejected-idl"
