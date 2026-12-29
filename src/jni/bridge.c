@@ -468,12 +468,12 @@ JNIEXPORT void JNICALL JNI_METHOD(waitForAcks)(JNIEnv *env, jclass cls, jint ent
   dds_return_t rc = dds_wait_for_acks(entity, timeout);
   if (rc < 0) fail(env, "dds_wait_for_acks", rc);
 }
-JNIEXPORT jlong JNICALL JNI_METHOD(instanceOperation)(JNIEnv *env, jclass cls, jint writer, jbyteArray bytes, jboolean registration) {
+JNIEXPORT jlong JNICALL JNI_METHOD(instanceOperation)(JNIEnv *env, jclass cls, jint writer, jbyteArray bytes, jboolean key_only, jboolean registration) {
   UNUSED_CLASS;
   jsize size = (*env)->GetArrayLength(env, bytes);
   jbyte *buffer = (*env)->GetByteArrayElements(env, bytes, NULL);
   if (!buffer) return 0;
-  struct java_sample sample = {(unsigned char *) buffer, (uint32_t) size, SDK_DATA};
+  struct java_sample sample = {(unsigned char *) buffer, (uint32_t) size, key_only ? SDK_KEY : SDK_DATA};
   dds_instance_handle_t handle = 0;
   dds_return_t rc = DDS_RETCODE_OK;
   if (registration) rc = dds_register_instance(writer, &handle, &sample);

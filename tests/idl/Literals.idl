@@ -73,6 +73,12 @@ module Literals {
   };
   @final struct Bounded { @min(1) @max(5) long numbers[3]; @max(4000000000) unsigned long grid[2][2]; @min(0.5) float ratios[2]; @optional @max(200) octet maybe[2]; };
   @final union BoundedChoice switch (long) { case 1: @max(5) long numbers[2]; default: string text; };
+  // Key operations must not need the members outside the key.
+  @final struct Spot { long x; };
+  @final struct Tagged { @key long id; @external Spot tag; };
+  @final struct Sensor { @key long id; @external Spot location; @key sequence<Tagged> items; };
+  @final struct DeviceBase { @key long id; @external Spot location; };
+  @final struct Device : DeviceBase { @external Spot home; };
   // Unsigned storage: every width, through typedefs, inheritance and external members.
   typedef unsigned long long Total;
   @final struct Counters { octet a; uint8 b; unsigned short c; unsigned long d; Total e; long negative; @external @default(1) unsigned long boxed; };

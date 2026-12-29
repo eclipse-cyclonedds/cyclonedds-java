@@ -172,6 +172,32 @@ public final class LiteralTest {
             assert bases.getKeyValue(first).equals(key) && owners.getKeyValue(second).get_base().equals(key);
         }
     }
+    /** Only the key identifies an instance, so a key holder is accepted although its other external members are null. */
+    private static void keyOperations() throws Exception {
+        var spot = new Spot(1);
+        var tagged = new Tagged(); tagged.set_id(2); tagged.set_tag(spot);
+        var sensor = new Sensor(); sensor.set_id(3); sensor.set_location(spot); sensor.set_items(new java.util.ArrayList<>(java.util.List.of(tagged)));
+        keyOperations(Sensor.class, sensor);
+        var device = new Device(); device.set_id(4); device.set_location(spot); device.set_home(spot);
+        keyOperations(Device.class, device);
+        var corner = new Corner(1, 2); var part = new ExternalPart(); part.set_corner(corner);
+        keyOperations(ExternalParts.class, new ExternalParts(3, part, new ExternalKey(corner, "text"), corner, new Corner[]{corner, corner}, part));
+    }
+    private static <T> void keyOperations(Class<T> type, T value) throws Exception {
+        var env = ServiceEnvironment.createInstance(LiteralTest.class.getClassLoader());
+        try (var participant = DomainParticipantFactory.getInstance(env).createParticipant(115); var publisher = participant.createPublisher(); var subscriber = participant.createSubscriber();
+             var topic = participant.createTopic("KeyOperations" + type.getSimpleName(), type); var writer = publisher.createDataWriter(topic); var reader = subscriber.createDataReader(topic)) {
+            var handle = writer.registerInstance(value);
+            var key = writer.getKeyValue(handle);
+            assert writer.lookupInstance(key).equals(handle) && writer.registerInstance(key).equals(handle) : key;
+            writer.write(value, handle);
+            var received = received(reader);
+            assert reader.lookupInstance(reader.getKeyValue(type.getConstructor().newInstance(), received)).equals(received) : key;
+            writer.dispose(InstanceHandle.nilHandle(env), key);
+            writer.dispose(handle, key);
+            writer.unregisterInstance(handle, key);
+        }
+    }
     private static KeyChoice text(String value) { var choice = new KeyChoice(); choice.set_text(value); return choice; }
     private static KeyChoice wide(long value) { var choice = new KeyChoice(); choice.set_wide(value); return choice; }
     private static KeyParts filledParts() {
@@ -209,7 +235,7 @@ public final class LiteralTest {
         var choice = new BoundedChoice(); choice.set_numbers(new int[]{5, 5}); Checks.rejects(IllegalArgumentException.class, () -> choice.set_numbers(new int[]{5, 6}));
     }
     public static void main(String[] args) throws Exception {
-        structure(); unions(); constants(); mapped(); keyCopies(); liveKeys(); arrayBounds();
+        structure(); unions(); constants(); mapped(); keyCopies(); liveKeys(); keyOperations(); arrayBounds();
         System.out.println("IDL literals: defaults, ranges, union labels, constants and key copies passed");
     }
 }

@@ -261,12 +261,12 @@ final class Entities {
                         case "write" -> { write(args); yield null; }
                         case "registerInstance" -> {
                             timestamp(args, 1); // Registration is local; the core has no timestamped registration event.
-                            yield new Values.Handle(env, Native.instanceOperation(handle, encode(args[0]), true)).immutableCopy();
+                            yield new Values.Handle(env, instanceOperation(args[0], true)).immutableCopy();
                         }
                         case "getKeyValue" -> keyValue(args);
                         case "lookupInstance" -> {
                             Object value = args[args.length - 1];
-                            var result = new Values.Handle(env, builtinKind == 0 ? Native.instanceOperation(handle, encode(value), false) : Native.builtinLookup(handle, Discovery.key(value)));
+                            var result = new Values.Handle(env, builtinKind == 0 ? instanceOperation(value, false) : Native.builtinLookup(handle, Discovery.key(value)));
                             if (args.length == 1) yield result.immutableCopy();
                             ((ModifiableInstanceHandle) args[0]).copyFrom(result); yield args[0];
                         }
@@ -566,8 +566,14 @@ final class Entities {
                 cdr.close(); throw error;
             }
         }
-        private byte[] encode(Object value) {
-            try (var cdr = encodeBuffer(value)) { return cdr.toByteArray(); }
+        /** Only the key identifies an instance, so the other members of the value need not be set. */
+        @SuppressWarnings("unchecked") private long instanceOperation(Object value, boolean register) {
+            type.getType().cast(Objects.requireNonNull(value));
+            var binding = ((CycloneTypeSupport<Object>) type).binding();
+            try (var cdr = binding.hasKey() ? CdrWriter.ofKey() : encodeBuffer(value)) {
+                if (binding.hasKey()) binding.codec().write(cdr, value);
+                return Native.instanceOperation(handle, cdr.toByteArray(), cdr.wroteKey(), register);
+            }
         }
         @SuppressWarnings("unchecked") private Object keyValue(Object[] args) throws ReflectiveOperationException {
             if (builtinKind != 0) {
@@ -606,7 +612,7 @@ final class Entities {
                 int offset = 1;
                 if (args.length > 1 && args[1] instanceof InstanceHandle instance) {
                     long expected = Values.handleValue(instance, env);
-                    if (expected != 0 && Native.instanceOperation(handle, cdr.toByteArray(), false) != expected)
+                    if (expected != 0 && Native.instanceOperation(handle, cdr.toByteArray(), false, false) != expected)
                         throw new Errors.Precondition(env, "Instance handle does not identify this sample");
                     offset++;
                 }
@@ -617,8 +623,7 @@ final class Entities {
         private void dispose(Object[] args, boolean unregister) {
             long instance = Values.handleValue((InstanceHandle) args[0], env);
             if (args.length > 1 && args[1] != null) {
-                byte[] cdr = encode(args[1]);
-                long inferred = Native.instanceOperation(handle, cdr, instance == 0);
+                long inferred = instanceOperation(args[1], instance == 0);
                 if (instance != 0 && instance != inferred) throw new Errors.Precondition(env, "Instance handle does not identify this sample");
                 instance = inferred;
             }

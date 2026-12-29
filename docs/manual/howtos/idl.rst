@@ -41,6 +41,9 @@ External members retain the ordinary wire representation; they do not add an
 optional presence flag. A required external reference must have a value before
 serialization. External constructed fields default to null to permit recursive
 schema construction.
+``registerInstance``, ``lookupInstance``, ``dispose`` and ``unregisterInstance``
+serialize only the key members of their argument, so members outside the key
+need not be set.
 
 The example's batches map to ``org.omg.type.IntegerSeq[]``. Arrays of constructed
 sequences use arrays of ``List<E>``; multidimensional arrays are supported too.

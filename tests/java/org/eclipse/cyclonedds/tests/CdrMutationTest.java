@@ -75,6 +75,10 @@ public final class CdrMutationTest {
         // External structures have no default, so these default values are incomplete.
         if (value instanceof Broader.RecursiveChoice choice) choice.set_number(1);
         if (value instanceof Literals.ExternalKey key) key.set_linked(new Literals.Corner());
+        if (value instanceof Literals.Tagged tagged) tagged.set_tag(new Literals.Spot());
+        if (value instanceof Literals.Sensor sensor) sensor.set_location(new Literals.Spot());
+        if (value instanceof Literals.DeviceBase device) device.set_location(new Literals.Spot());
+        if (value instanceof Literals.Device device) device.set_home(new Literals.Spot());
         if (value instanceof Literals.ExternalParts parts) {
             parts.set_choice(new Literals.ExternalPart()); parts.set_nested(new Literals.ExternalKey(new Literals.Corner(), "")); parts.set_extra(new Literals.Corner());
             parts.set_pair(new Literals.Corner[]{new Literals.Corner(), new Literals.Corner()});

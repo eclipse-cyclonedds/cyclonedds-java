@@ -50,7 +50,7 @@ public final class Native {
     public static native DiscoveryData[] builtinRead(int reader, int kind, int maximum, int operation, int mask, long instance, boolean next);
     public static native DiscoveryData builtinKey(int reader, int kind, long instance);
     public static native long builtinLookup(int reader, int[] key);
-    public static native long instanceOperation(int writer, byte[] cdr, boolean register);
+    public static native long instanceOperation(int writer, byte[] cdr, boolean keyOnly, boolean register);
     public static native void dispose(int writer, long instance, boolean unregister, long timestamp);
     public static native void waitForAcks(int entity, long timeoutNanos);
     public static native void delete(int entity);

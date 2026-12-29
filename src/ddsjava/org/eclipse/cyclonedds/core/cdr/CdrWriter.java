@@ -27,6 +27,8 @@ public final class CdrWriter implements AutoCloseable {
     private int origin = 4;
     private final java.util.ArrayDeque<Integer> origins = new java.util.ArrayDeque<>();
     private int typeDepth;
+    private boolean key;
+    private boolean keyAsked;
     private final java.util.IdentityHashMap<Object, Boolean> activeValues = new java.util.IdentityHashMap<>();
     public void enter(Object value) {
         Objects.requireNonNull(value, "Required IDL value");
@@ -51,6 +53,12 @@ public final class CdrWriter implements AutoCloseable {
         if (order == ByteOrder.LITTLE_ENDIAN) buffer.put(1, (byte)(buffer.get(1) + 1));
     }
     public boolean isXcdr2() { return version == 2; }
+    /** Writes a serialized key: generated codecs write its key fields only, the counterpart of {@link CdrReader#ofKey}. */
+    public static CdrWriter ofKey() { CdrWriter writer = new CdrWriter(); writer.key = true; return writer; }
+    /** Codecs ask this before writing anything that is not part of the key. */
+    public boolean isKey() { keyAsked |= key; return key; }
+    /** Whether a codec honoured key mode, so that the content is a serialized key and not a complete sample. */
+    public boolean wroteKey() { return keyAsked; }
 
     private void requireOpen() { if (buffer == null) throw new IllegalStateException("CDR writer is closed"); }
     @Override public void close() {

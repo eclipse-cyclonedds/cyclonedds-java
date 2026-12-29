@@ -827,6 +827,9 @@ static idl_retcode_t emit_struct(FILE *out, const idl_pstate_t *pstate, const id
     const idl_member_t *m = fields[i].member; const idl_declarator_t *d = fields[i].decl; mapping_context = &m->node;
     const char *member = mapped_name(d);
     if (non_serialized(&m->node)) continue;
+    /* A serialized key contains only the key members. */
+    const bool in_key = nested_key(m);
+    if (!in_key) fputs("            if (!w.isKey()) {\n", out);
     if (ext == 2) {
       if (m->optional.value) fprintf(out, "            if (value.get_%s() != null) {\n", member);
       fprintf(out, "            int __m%zu = w.beginMember(%"PRIu32", %s);\n", i, d->id.value, m->must_understand.value || m->key.value ? "true" : "false");
@@ -837,6 +840,7 @@ static idl_retcode_t emit_struct(FILE *out, const idl_pstate_t *pstate, const id
     if (ext != 2 && m->optional.value) fprintf(out, ", %"PRIu32", %s)", d->id.value, m->must_understand.value ? "true" : "false");
     fprintf(out, ".write(w, value.get_%s());\n", member);
     if (ext == 2) { fprintf(out, "            w.endMember(__m%zu);\n", i); if (m->optional.value) fputs("            }\n", out); }
+    if (!in_key) fputs("            }\n", out);
   }
   fprintf(out, "            w.endType(__end);\n            } finally { w.leave(value); }\n        }\n        public %s read(org.eclipse.cyclonedds.core.cdr.CdrReader r) {\n", name);
   if (ext == 2) fputs("            var __members = r.beginMutable();\n", out);
@@ -1084,7 +1088,9 @@ static idl_retcode_t emit_union(FILE *out, const idl_pstate_t *pstate, const idl
   if (extensibility == 2) fputs("            int __disc = w.beginMember(0, true);\n", out);
   fputs("            ", out); emit_discriminator_codec(out, discriminator); fputs(".write(w, value.get_discriminator());\n", out);
   if (extensibility == 2) fputs("            w.endMember(__disc);\n", out);
-  fputs("            switch (__branch(value.get_discriminator())) {\n", out);
+  /* The same rule as in read(). */
+  const bool discriminator_key = node->switch_type_spec->key.value || !CORE_REVISED_KEYS;
+  fprintf(out, "            %sswitch (__branch(value.get_discriminator())) {\n", discriminator_key ? "if (!w.isKey()) " : "");
   index = 0;
   for (const idl_case_t *branch = node->cases; branch; branch = (const idl_case_t *) branch->node.next, index++) {
     mapping_context = &branch->node;
@@ -1103,7 +1109,7 @@ static idl_retcode_t emit_union(FILE *out, const idl_pstate_t *pstate, const idl
   if (extensibility == 2) fputs("            r.endMember();\n", out);
   fprintf(out, "            var value = new %s();\n", name);
   /* The key of a union is its discriminator. Without @key on it, a revised core uses the complete union. */
-  if (node->switch_type_spec->key.value || !CORE_REVISED_KEYS) fprintf(out, "            if (r.isKey()) { value.__discriminator = d; value.__initialize(); %s; return value; }\n",
+  if (discriminator_key) fprintf(out, "            if (r.isKey()) { value.__discriminator = d; value.__initialize(); %s; return value; }\n",
     extensibility == 2 ? "r.endMutable(__members)" : "r.endType(__end)");
   fputs("            switch (__branch(d)) {\n", out);
   index = 0;
