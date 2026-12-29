@@ -70,7 +70,10 @@ Codecs flatten inherited members in the enclosing wire representation, including
 mutable member IDs. Key reconstruction includes inherited keys and preserves
 non-key holder values. With Cyclone DDS 11.1.1, the generator rejects a key that
 contains a derived structure with members of its own, because that core cannot
-create its topic; later cores support it. Final, appendable and mutable
+create its topic; later cores support it. Like the C compiler, the generator
+rejects a topic whose key contains an optional member, also when that member is
+nested inside a key structure, sequence or union.
+Final, appendable and mutable
 inheritance are tested against C. Cyclone warns that evolving an appendable base
 is unsafe; use mutable inheritance for schemas whose base members must evolve.
 

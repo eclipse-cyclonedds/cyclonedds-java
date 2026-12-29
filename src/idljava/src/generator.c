@@ -379,6 +379,37 @@ static bool derived_key(const idl_struct_t *node, bool nested, size_t depth) {
   }
   return false;
 }
+/* A key must not reach an optional member, the same rule the C compiler applies. A structure inside a key
+   contributes its key members, or all of them if it has none, and a union without a key discriminator contributes all cases. */
+struct key_types { const void **items; size_t count, capacity; };
+static bool optional_in_key(const void *type, bool nested, struct key_types *seen) {
+  while (idl_is_sequence(type)) type = shape(((const idl_sequence_t *) type)->type_spec).base;
+  if (!idl_is_struct(type) && !idl_is_union(type)) return false;
+  if (nested) {
+    for (size_t i = 0; i < seen->count; i++) if (seen->items[i] == type) return false;
+    if (seen->count == seen->capacity) {
+      size_t capacity = seen->capacity ? 2 * seen->capacity : 16;
+      const void **items = realloc(seen->items, capacity * sizeof(*items));
+      if (!items) { allocation_failed = true; return false; }
+      seen->items = items; seen->capacity = capacity;
+    }
+    seen->items[seen->count++] = type;
+  }
+  if (idl_is_union(type)) {
+    const idl_union_t *node = type;
+    if (node->switch_type_spec->key.value) return false;
+    for (const idl_case_t *c = node->cases; c; c = idl_next(c))
+      if (optional_in_key(shape(c->type_spec).base, true, seen)) return true;
+    return false;
+  }
+  const idl_struct_t *node = type;
+  if (node->inherit_spec && optional_in_key(node->inherit_spec->base, nested, seen)) return true;
+  for (const idl_member_t *m = node->members; m; m = idl_next(m)) {
+    if (!(nested ? nested_key(m) : m->key.value)) continue;
+    if (m->optional.value || optional_in_key(shape(m->type_spec).base, true, seen)) return true;
+  }
+  return false;
+}
 /* Emit leaf copies, so that a holder keeps its other fields. The access path is the same in target and source. */
 static void emit_key_copies(FILE *out, const idl_struct_t *node, const char *access, size_t depth, size_t loops) {
   if (node->inherit_spec) emit_key_copies(out, node->inherit_spec->base, access, depth, loops);
@@ -1226,6 +1257,25 @@ static idl_retcode_t emit_constants(const idl_pstate_t *pstate, const idlc_gener
   return IDL_RETCODE_OK;
 }
 
+/* Runs before any output, so that a refused schema leaves no classes behind. */
+static idl_retcode_t check_topic_keys(const idl_pstate_t *pstate, const idl_node_t *nodes) {
+  for (const idl_node_t *node = nodes; node; node = node->next) {
+    idl_retcode_t rc = IDL_RETCODE_OK;
+    if (idl_is_module(node)) rc = check_topic_keys(pstate, ((const idl_module_t *) node)->definitions);
+    else if (idl_is_struct(node) && idl_is_topic(node, pstate->keylists)) {
+      struct key_types seen = {0};
+      const bool optional = optional_in_key(node, false, &seen);
+      free(seen.items);
+      if (optional) {
+        fprintf(stderr, "idljava: a member that is part of the key of %s (possibly nested inside it) cannot be optional\n", idl_identifier(node));
+        rc = IDL_RETCODE_UNSUPPORTED;
+      }
+    }
+    if (rc != IDL_RETCODE_OK) return rc;
+  }
+  return IDL_RETCODE_OK;
+}
+
 static idl_retcode_t emit_nodes(const idl_pstate_t *pstate, const idlc_generator_config_t *config, const idl_node_t *nodes) {
   idl_retcode_t constants_result = emit_constants(pstate, config, nodes);
   if (constants_result != IDL_RETCODE_OK) return constants_result;
@@ -1322,7 +1372,8 @@ idl_retcode_t generate(const idl_pstate_t *pstate, const idlc_generator_config_t
     return IDL_RETCODE_UNSUPPORTED;
   }
   allocation_failed = false;
-  idl_retcode_t rc = unique_names(pstate->root) ? emit_nodes(pstate, config, pstate->root) : IDL_RETCODE_SEMANTIC_ERROR;
+  idl_retcode_t rc = unique_names(pstate->root) ? check_topic_keys(pstate, pstate->root) : IDL_RETCODE_SEMANTIC_ERROR;
+  if (rc == IDL_RETCODE_OK) rc = emit_nodes(pstate, config, pstate->root);
   while (escaped_names) {
     struct escaped_name *entry = escaped_names;
     escaped_names = entry->next;

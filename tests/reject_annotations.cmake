@@ -54,6 +54,11 @@ reject_text(FloatMaximum "module M { @final struct Item { @max(1e300) float x; }
 reject_text(FloatMinimum "module M { @final struct Item { @range(min=-1e300, max=1) float x; }; };" "minimum bound does not fit in float")
 reject_text(FloatBranch "module M { @final union Item switch (long) { case 1: @max(1e39) float x; }; };"
   "maximum bound does not fit in float")
+set(optional_key "cannot be optional")
+reject_text(OptionalInKey "module M { @final struct P { @optional long o; }; @final struct T { @key P p; }; };" "${optional_key}")
+reject_text(OptionalInKeySequence "module M { @final struct P { @optional long o; }; @final struct T { @key sequence<P> p; }; };" "${optional_key}")
+reject_text(OptionalInKeyUnion "module M { @final struct P { @optional long o; }; @final union U switch (long) { case 1: P p; }; @final struct T { @key U u; }; };" "${optional_key}")
+reject_text(OptionalInKeyBase "module M { @final struct B { @optional long o; }; @final struct P : B { long x; }; @final struct T { @key P p; }; };" "${optional_key}")
 reject_text(ArrayDefault "module M { @final struct Item { @default(5) long x[3]; }; };" "@default is not supported for the array x")
 # Core 11.1.1 cannot use a structure that inherits from another one as a key. Newer ones can.
 file(WRITE "${OUTPUT}/DerivedKey.idl" "module M { @final struct Base { @key long x; }; @final struct Part : Base { long y; }; @final struct Item { @key sequence<Part> parts; }; };\n")
