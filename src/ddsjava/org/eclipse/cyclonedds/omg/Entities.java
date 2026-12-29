@@ -570,10 +570,12 @@ final class Entities {
         @SuppressWarnings("unchecked") private long instanceOperation(Object value, boolean register) {
             type.getType().cast(Objects.requireNonNull(value));
             var binding = ((CycloneTypeSupport<Object>) type).binding();
-            try (var cdr = binding.hasKey() ? CdrWriter.ofKey() : encodeBuffer(value)) {
-                if (binding.hasKey()) binding.codec().write(cdr, value);
-                return Native.instanceOperation(handle, cdr.toByteArray(), cdr.wroteKey(), register);
+            if (binding.hasKey()) try (var cdr = CdrWriter.ofKey()) {
+                binding.codec().write(cdr, value);
+                if (cdr.wroteKey()) return Native.instanceOperation(handle, cdr.toByteArray(), true, register);
             }
+            // Keyless, or generated before serialized keys existed: serialize the complete sample.
+            try (var cdr = encodeBuffer(value)) { return Native.instanceOperation(handle, cdr.toByteArray(), false, register); }
         }
         @SuppressWarnings("unchecked") private Object keyValue(Object[] args) throws ReflectiveOperationException {
             if (builtinKind != 0) {
@@ -594,8 +596,17 @@ final class Entities {
             var codec = ((CycloneTypeSupport<Object>) type).codec();
             type.getType().cast(holder);
             byte[] key = Native.keyValue(handle, value);
-            if (type.binding().hasKey()) codec.copyKeys(holder, codec.read(CdrReader.ofKey(key)));
+            if (type.binding().hasKey()) codec.copyKeys(holder, readKey(codec, key));
             return holder;
+        }
+        private static Object readKey(org.eclipse.cyclonedds.topic.TypeSupport.Codec<Object> codec, byte[] key) {
+            var cdr = CdrReader.ofKey(key);
+            Object result = null; RuntimeException error = null;
+            try { result = codec.read(cdr); }
+            catch (RuntimeException e) { error = e; }
+            if (cdr.readByOlderCodec()) throw new IllegalStateException("getKeyValue needs types that were generated again", error);
+            if (error != null) throw error;
+            return result;
         }
         private long timestamp(Object[] args, int offset) {
             if (args.length == offset) return -1;

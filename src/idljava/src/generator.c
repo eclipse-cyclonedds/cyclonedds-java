@@ -419,7 +419,8 @@ static void emit_key_copies(FILE *out, const idl_struct_t *node, const char *acc
       const char *member = mapped_name(d);
       const struct array_shape array = shape(member_spec(m, d));
       const bool is_struct = idl_is_struct(array.base);
-      const bool is_union = idl_is_union(array.base) && ((const idl_union_t *) array.base)->switch_type_spec->key.value;
+      /* The same rule as in emit_union: otherwise the whole union is the key. */
+      const bool is_union = idl_is_union(array.base) && (((const idl_union_t *) array.base)->switch_type_spec->key.value || !CORE_REVISED_KEYS);
       if ((!is_struct && !is_union) || depth >= 64) {
         fprintf(out, "            target%s.set_%s(source%s.get_%s());\n", access, member, access, member); continue;
       }
@@ -822,14 +823,17 @@ static idl_retcode_t emit_struct(FILE *out, const idl_pstate_t *pstate, const id
   fputs("    private java.lang.Object[] $memberValues() { return new java.lang.Object[]{", out);
   for (size_t i = 0; i < count; i++) fprintf(out, "%sorg.eclipse.cyclonedds.core.cdr.CdrCodecs.comparable(get_%s())", i ? ", " : "", mapped_name(fields[i].decl));
   fprintf(out, "}; }\n    @Override public boolean equals(java.lang.Object value) { return value != null && value.getClass() == getClass() && java.util.Arrays.deepEquals($memberValues(), ((%s) value).$memberValues()); }\n    @Override public int hashCode() { return java.util.Arrays.deepHashCode($memberValues()); }\n    @Override public java.lang.String toString() { return \"%s\" + java.util.Arrays.deepToString($memberValues()); }\n", name, name);
-  fprintf(out, "    private static final org.eclipse.cyclonedds.topic.TypeSupport.Codec<%s> $CODEC = new org.eclipse.cyclonedds.topic.TypeSupport.Codec<>() {\n        public void write(org.eclipse.cyclonedds.core.cdr.CdrWriter w, %s value) {\n            w.enter(value);\n            try {\n            int __end = w.beginType(%d);\n", name, name, ext);
+  fprintf(out, "    private static final org.eclipse.cyclonedds.topic.TypeSupport.Codec<%s> $CODEC = new org.eclipse.cyclonedds.topic.TypeSupport.Codec<>() {\n        public void write(org.eclipse.cyclonedds.core.cdr.CdrWriter w, %s value) {\n            w.enter(value);\n            try {\n            int __end = w.beginKeyedType(%d);\n", name, name, ext);
   for (size_t i = 0; i < count; i++) {
     const idl_member_t *m = fields[i].member; const idl_declarator_t *d = fields[i].decl; mapping_context = &m->node;
     const char *member = mapped_name(d);
     if (non_serialized(&m->node)) continue;
     /* A serialized key contains only the key members. */
     const bool in_key = nested_key(m);
+    /* A keylist on a derived structure can leave the members of its base out of the key, unless the structure is inside one. */
+    const bool top_outside = in_key && !m->key.value && !idl_is_keyless(node, false);
     if (!in_key) fputs("            if (!w.isKey()) {\n", out);
+    else if (top_outside) fputs("            if (!w.isKey() || w.isNested()) {\n", out);
     if (ext == 2) {
       if (m->optional.value) fprintf(out, "            if (value.get_%s() != null) {\n", member);
       fprintf(out, "            int __m%zu = w.beginMember(%"PRIu32", %s);\n", i, d->id.value, m->must_understand.value || m->key.value ? "true" : "false");
@@ -840,21 +844,24 @@ static idl_retcode_t emit_struct(FILE *out, const idl_pstate_t *pstate, const id
     if (ext != 2 && m->optional.value) fprintf(out, ", %"PRIu32", %s)", d->id.value, m->must_understand.value ? "true" : "false");
     fprintf(out, ".write(w, value.get_%s());\n", member);
     if (ext == 2) { fprintf(out, "            w.endMember(__m%zu);\n", i); if (m->optional.value) fputs("            }\n", out); }
-    if (!in_key) fputs("            }\n", out);
+    if (!in_key || top_outside) fputs("            }\n", out);
   }
   fprintf(out, "            w.endType(__end);\n            } finally { w.leave(value); }\n        }\n        public %s read(org.eclipse.cyclonedds.core.cdr.CdrReader r) {\n", name);
-  if (ext == 2) fputs("            var __members = r.beginMutable();\n", out);
-  else fprintf(out, "            int __end = r.beginType(%d);\n", ext);
+  if (ext == 2) fputs("            var __members = r.beginKeyedMutable();\n", out);
+  else fprintf(out, "            int __end = r.beginKeyedType(%d);\n", ext);
   fprintf(out, "            var value = new %s();\n", name);
   for (size_t i = 0; i < count; i++) {
     const idl_member_t *m = fields[i].member; const idl_declarator_t *d = fields[i].decl; mapping_context = &m->node;
     if (non_serialized(&m->node)) continue;
     /* A serialized key contains only the key members. */
-    const bool key = nested_key(m);
-    const char *skip = key ? "" : "!r.isKey() && ";
+    const bool top_outside = nested_key(m) && !m->key.value && !idl_is_keyless(node, false);
+    const bool key = nested_key(m) && !top_outside;
+    const char *condition = top_outside ? "(!r.isKey() || r.isNested())" : "!r.isKey()";
+    char skip[48] = "";
+    if (!key) snprintf(skip, sizeof(skip), "%s && ", condition);
     if (ext == 2) fprintf(out, "            if (%sr.beginMember(__members, %"PRIu32")) {\n", skip, d->id.value);
     else if (ext == 1) fprintf(out, "            if (%sr.hasRemaining()) {\n", skip);
-    else if (!key) fputs("            if (!r.isKey()) {\n", out);
+    else if (!key) fprintf(out, "            if (%s) {\n", condition);
     bool last = true;
     for (size_t j = i + 1; j < count; j++) if (!non_serialized(&fields[j].member->node)) { last = false; break; }
     fprintf(out, "            r.prepareValue(%s);\n", last ? "true" : "false");
@@ -1084,7 +1091,7 @@ static idl_retcode_t emit_union(FILE *out, const idl_pstate_t *pstate, const idl
   }
   fprintf(out, "    @Override public boolean equals(java.lang.Object other) { return other instanceof %s u && java.util.Objects.equals(__discriminator, u.__discriminator) && java.util.Objects.deepEquals(org.eclipse.cyclonedds.core.cdr.CdrCodecs.comparable(__value), org.eclipse.cyclonedds.core.cdr.CdrCodecs.comparable(u.__value)); }\n", name);
   fputs("    @Override public int hashCode() { return java.util.Arrays.deepHashCode(new java.lang.Object[]{__discriminator, org.eclipse.cyclonedds.core.cdr.CdrCodecs.comparable(__value)}); }\n", out);
-  fprintf(out, "    private static final org.eclipse.cyclonedds.topic.TypeSupport.Codec<%s> $CODEC = new org.eclipse.cyclonedds.topic.TypeSupport.Codec<>() {\n        public void write(org.eclipse.cyclonedds.core.cdr.CdrWriter w, %s value) {\n            w.enter(value);\n            try {\n            int __end = w.beginType(%d);\n", name, name, extensibility);
+  fprintf(out, "    private static final org.eclipse.cyclonedds.topic.TypeSupport.Codec<%s> $CODEC = new org.eclipse.cyclonedds.topic.TypeSupport.Codec<>() {\n        public void write(org.eclipse.cyclonedds.core.cdr.CdrWriter w, %s value) {\n            w.enter(value);\n            try {\n            int __end = w.beginKeyedType(%d);\n", name, name, extensibility);
   if (extensibility == 2) fputs("            int __disc = w.beginMember(0, true);\n", out);
   fputs("            ", out); emit_discriminator_codec(out, discriminator); fputs(".write(w, value.get_discriminator());\n", out);
   if (extensibility == 2) fputs("            w.endMember(__disc);\n", out);
@@ -1103,8 +1110,8 @@ static idl_retcode_t emit_union(FILE *out, const idl_pstate_t *pstate, const idl
   }
   fputs("                default -> {}\n            }\n            w.endType(__end);\n            } finally { w.leave(value); }\n        }\n", out);
   fprintf(out, "        public %s read(org.eclipse.cyclonedds.core.cdr.CdrReader r) {\n", name);
-  if (extensibility == 2) fputs("            var __members = r.beginMutable();\n            if (!r.beginMember(__members, 0)) throw new IllegalArgumentException(\"Missing mutable union discriminator\");\n", out);
-  else fprintf(out, "            int __end = r.beginType(%d);\n", extensibility);
+  if (extensibility == 2) fputs("            var __members = r.beginKeyedMutable();\n            if (!r.beginMember(__members, 0)) throw new IllegalArgumentException(\"Missing mutable union discriminator\");\n", out);
+  else fprintf(out, "            int __end = r.beginKeyedType(%d);\n", extensibility);
   fputs("            var d = ", out); emit_discriminator_codec(out, discriminator); fputs(".read(r)", out); fputs(";\n", out);
   if (extensibility == 2) fputs("            r.endMember();\n", out);
   fprintf(out, "            var value = new %s();\n", name);

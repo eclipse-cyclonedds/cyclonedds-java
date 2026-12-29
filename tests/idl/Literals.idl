@@ -88,6 +88,12 @@ module Literals {
     case 0: case 2147483647: unsigned short raw;
     case 5: @java_mapping(promote_integer_width=TRUE) unsigned long number;
   };
+  // The discriminator is not a key, the whole union is part of it.
+  @final union Plain switch (long) { case 1: long number; default: string text; };
+  @final struct PlainKey { @key Plain part; @key Plain pair[2]; string text; };
+  // A key structure with a member outside the key.
+  @final struct Extra { @key long id; long note; };
+  @final struct Wrapper { string text; @key Extra inner; };
   const Level FAVOURITE = HIGH;
   const Permissions EVERYTHING = READ | WRITE | ADMIN;
   const octet MASK = 0xf0;

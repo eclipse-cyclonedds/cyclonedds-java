@@ -188,7 +188,7 @@ if(BUILD_TESTING)
       set_tests_properties(maven-consumer PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
     endif()
   endif()
-  idljava_generate(TARGET test-types FILES tests/idl/Types.idl tests/idl/Parity.idl tests/idl/Naming.idl tests/idl/Annotations.idl tests/idl/Literals.idl
+  idljava_generate(TARGET test-types FILES tests/idl/Types.idl tests/idl/Parity.idl tests/idl/Naming.idl tests/idl/Annotations.idl tests/idl/Literals.idl tests/idl/Keylist.idl
     tests/upstream/idl/RecursiveExternalUnionCase.idl
     tests/upstream/idl/RecursiveMutualSequence.idl
     tests/upstream/idl/RecursiveOptionalArraySelf.idl

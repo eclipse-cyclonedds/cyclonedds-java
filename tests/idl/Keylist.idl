@@ -1,0 +1,7 @@
+// idlc does not accept annotations next to a keylist.
+module keylist {
+  struct Base { long x; };
+  // Only y is the key, also the members of a base without keys do not belong to it.
+  struct Derived : Base { long y; };
+  #pragma keylist Derived y
+};

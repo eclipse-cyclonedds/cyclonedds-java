@@ -66,6 +66,11 @@ public final class CdrReader {
     /** Reads a serialized key: generated codecs read its key fields and leave the others at their default. */
     public static CdrReader ofKey(byte[] bytes) { return new CdrReader(bytes, true); }
     public boolean isKey() { return key; }
+    /** Whether the current type is a member of another one. */
+    public boolean isNested() { return typeDepth > 1; }
+    private boolean olderCodec;
+    /** Whether a codec read a serialized key without knowing about it, so that the result is unusable. */
+    public boolean readByOlderCodec() { return olderCodec; }
 
     public CdrReader(byte[] bytes) { this(bytes, false); }
     private CdrReader(byte[] bytes, boolean key) {
@@ -184,7 +189,10 @@ public final class CdrReader {
     }
     public boolean isXcdr2() { return maxAlignment == 4; }
     public int beginType(boolean appendable) { return beginType(appendable ? 1 : 0); }
-    public int beginType(int extensibility) {
+    public int beginType(int extensibility) { olderCodec |= key; return begin(extensibility); }
+    /** {@link #beginType(int)} of a codec that asks {@link #isKey}. */
+    public int beginKeyedType(int extensibility) { return begin(extensibility); }
+    private int begin(int extensibility) {
         if (typeDepth == 0 && isXcdr2() && (encapsulation - 6) / 2 != extensibility) throw malformed("Encapsulation does not match type extensibility");
         if (typeDepth == 0 && !isXcdr2() && (encapsulation >= 2) != (extensibility == 2)) throw malformed("Encapsulation does not match type extensibility");
         boolean bounded = typeDepth == 0 || nextValueBounded;
@@ -205,8 +213,11 @@ public final class CdrReader {
         private int end;
         private Mutable(int end) { this.end = end; }
     }
-    public Mutable beginMutable() {
-        Mutable frame = new Mutable(beginType(2));
+    public Mutable beginMutable() { olderCodec |= key; return mutable(); }
+    /** {@link #beginMutable()} of a codec that asks {@link #isKey}. */
+    public Mutable beginKeyedMutable() { return mutable(); }
+    private Mutable mutable() {
+        Mutable frame = new Mutable(begin(2));
         if (!isXcdr2()) {
             for (;;) {
                 var parameter = parameter();

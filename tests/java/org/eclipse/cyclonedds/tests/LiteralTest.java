@@ -234,8 +234,59 @@ public final class LiteralTest {
         Checks.rejects(IllegalArgumentException.class, () -> value.set_maybe(new byte[]{0, (byte) 201}));
         var choice = new BoundedChoice(); choice.set_numbers(new int[]{5, 5}); Checks.rejects(IllegalArgumentException.class, () -> choice.set_numbers(new int[]{5, 6}));
     }
+    private static Plain number(int value) { var plain = new Plain(); plain.set_number(value); return plain; }
+    private static PlainKey plain(int value, String text) { return new PlainKey(number(value), new Plain[]{number(value), number(value)}, text); }
+    /** getKeyValue keeps the value of a union in the key, also if its discriminator has no @key. */
+    private static void unionKeys() throws Exception {
+        var env = ServiceEnvironment.createInstance(LiteralTest.class.getClassLoader());
+        try (var participant = DomainParticipantFactory.getInstance(env).createParticipant(116); var publisher = participant.createPublisher();
+             var topic = participant.createTopic("PlainKeys", PlainKey.class); var writer = publisher.createDataWriter(topic)) {
+            var handle = writer.registerInstance(plain(42, "original"));
+            assert writer.getKeyValue(plain(42, "kept"), handle).equals(plain(42, "kept"));
+        }
+    }
+    private static void derivedKeylist() throws Exception {
+        var env = ServiceEnvironment.createInstance(LiteralTest.class.getClassLoader());
+        try (var participant = DomainParticipantFactory.getInstance(env).createParticipant(116); var publisher = participant.createPublisher();
+             var topic = participant.createTopic("DerivedKeys", keylist.Derived.class); var writer = publisher.createDataWriter(topic)) {
+            var handle = writer.registerInstance(new keylist.Derived(new keylist.Base(1), 5));
+            assert writer.lookupInstance(new keylist.Derived(new keylist.Base(2), 5)).equals(handle);
+            assert writer.getKeyValue(handle).get_y() == 5;
+        }
+    }
+    /** A type as it was generated before serialized keys existed, around a newly generated one. */
+    public static final class Older {
+        Extra inner = new Extra(); String text = "";
+        public static TypeSupport<Older> typeSupport() {
+            var generated = Wrapper.typeSupport();
+            return new TypeSupport<>(generated.typeName(), true, generated.typeInformation(), generated.typeMapping(), new TypeSupport.Codec<>() {
+                public void write(CdrWriter w, Older value) {
+                    int end = w.beginType(0); w.writeString(value.text); Extra.codec().write(w, value.inner); w.endType(end);
+                }
+                public Older read(CdrReader r) {
+                    int end = r.beginType(0); var value = new Older(); value.text = r.readString(); value.inner = Extra.codec().read(r); r.endType(end); return value;
+                }
+                public void copyKeys(Older target, Older source) { target.inner = source.inner; }
+            });
+        }
+    }
+    private static void olderCodecs() throws Exception {
+        var env = ServiceEnvironment.createInstance(LiteralTest.class.getClassLoader());
+        try (var participant = DomainParticipantFactory.getInstance(env).createParticipant(116); var publisher = participant.createPublisher();
+             var topic = participant.createTopic("OlderCodecs", Older.class); var writer = publisher.createDataWriter(topic)) {
+            var value = new Older(); value.inner = new Extra(7, 1); value.text = "text";
+            var handle = writer.registerInstance(value);
+            var other = new Older(); other.inner = new Extra(7, 2);
+            assert writer.lookupInstance(other).equals(handle);
+            var third = new Older(); third.inner = new Extra(8, 1); third.text = "text";
+            assert !writer.registerInstance(third).equals(handle);
+            writer.dispose(handle, value);
+            // The older codec cannot read a serialized key.
+            Checks.rejects(IllegalStateException.class, () -> writer.getKeyValue(handle));
+        }
+    }
     public static void main(String[] args) throws Exception {
-        structure(); unions(); constants(); mapped(); keyCopies(); liveKeys(); keyOperations(); arrayBounds();
+        structure(); unions(); constants(); mapped(); keyCopies(); liveKeys(); keyOperations(); arrayBounds(); unionKeys(); derivedKeylist(); olderCodecs();
         System.out.println("IDL literals: defaults, ranges, union labels, constants and key copies passed");
     }
 }
