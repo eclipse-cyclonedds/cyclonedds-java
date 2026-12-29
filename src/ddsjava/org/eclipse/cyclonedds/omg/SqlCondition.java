@@ -1,5 +1,5 @@
 /*
- * Copyright(c) 2026 Sven Trittler
+ * Copyright(c) 2026 Contributors to the Eclipse Foundation
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -116,7 +116,7 @@ final class SqlCondition {
         Term result;
         if (accept("BETWEEN")) {
             Term low = sum(); require("AND"); Term high = sum();
-            result = logic(List.of(compare(left, ">=", low), compare(left, "<=", high)), Boolean.FALSE);
+            result = between(left, low, high);
         } else if (accept("IN")) {
             List<Term> matches = new ArrayList<>(); require("(");
             do { matches.add(compare(left, "=", sum())); } while (accept(",")); require(")");
@@ -129,6 +129,20 @@ final class SqlCondition {
             result = compare(left, operator, sum());
         }
         return negated ? negate(result) : result;
+    }
+
+    /**
+     * Evaluates the left operand once for both comparisons, so that nested conditions do not double the time with every
+     * level. The comparisons get the sample together with that value.
+     */
+    private Term between(Term left, Term low, Term high) {
+        Term value = new Term(left.kind, left.type, left.integral, left.constant, left.name, left.text, pair -> ((Object[]) pair)[1]);
+        Term both = logic(List.of(compare(value, ">=", ofSample(low)), compare(value, "<=", ofSample(high))), Boolean.FALSE);
+        return new Term(Kind.BOOLEAN, false, sample -> both.get(new Object[]{sample, left.get(sample)}));
+    }
+    private static Term ofSample(Term term) {
+        return new Term(term.kind, term.type, term.integral, term.constant, term.name, term.text,
+            pair -> term.get(pair == null ? null : ((Object[]) pair)[0]));
     }
 
     // Values, loosest binding first.

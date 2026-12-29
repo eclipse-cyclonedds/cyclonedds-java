@@ -63,6 +63,13 @@ public final class ContentFilterTest {
         check(true, value, "id = 20 OR id = 1 AND id = 2"); check(false, value, "(id = 20 OR id = 1) AND id = 2");
         check(false, value, "NOT id = 20 AND id = 1"); check(true, value, "NOT (id = 20 AND id = 1)"); check(true, value, "NOT NOT id = 20");
         check(true, value, "id BETWEEN 1 AND 30 AND position.x = 3");
+        // The left operand is evaluated once: evaluating it for each bound doubles the time with every level.
+        String between = "id BETWEEN 0 AND 30";
+        for (int i = 0; i < 40; i++) between = "(" + between + ") BETWEEN TRUE AND TRUE";
+        check(true, value, between);
+        // Too deep to compile is an error of the filter.
+        for (String deep : List.of("NOT ".repeat(100_000) + "active", "(".repeat(100_000) + "active" + ")".repeat(100_000),
+                "label = '" + "''".repeat(100_000) + "'")) rejects(Telemetry.class, "nested too deeply", deep);
     }
     private static void operands() {
         var value = telemetry();

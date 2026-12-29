@@ -270,11 +270,12 @@ Annotation declarations
 .. code-block:: idl
 
    bitmask Access { READ, WRITE };
+   const Access READ_ONLY = READ;
 
    @annotation Policy {
      enum Level { LOW, HIGH };
      const long LIMIT = 10;
-     Access access_flags default READ;
+     Access access_flags default READ_ONLY;
      Level level_name default HIGH;
      long size default LIMIT;
    };
