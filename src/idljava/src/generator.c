@@ -364,7 +364,8 @@ static bool non_serialized(const idl_node_t *node);
 static bool nested_key(const idl_member_t *m) {
   return m->key.value || idl_is_keyless(idl_parent(&m->node), false);
 }
-/* Core 11.1.1 crashes when it creates a topic with such a key, or adds members to the key that do not belong to it. */
+/* Core 11.1.1 crashes when it creates a topic with such a key, or adds members to the key that do not belong to it.
+   Unions need no check: with such a core only their discriminator is part of the key. */
 static bool derived_key(const idl_struct_t *node, bool nested, size_t depth) {
   if (depth > 64) return false;
   if (node->inherit_spec) {
