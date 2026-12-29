@@ -132,8 +132,10 @@ public final class ContentFilterTest {
         for (String expression : List.of("id = 'text'", "id IN (1, 'text')", "id BETWEEN 1 AND 'text'", "id BETWEEN 'text' AND 1", "active = 1", "label = 1", "color = 1"))
             rejects(Telemetry.class, "Incompatible operands", expression);
         // Absent optional members have no SQL value, so they are refused before any sample is filtered.
-        rejects(Broader.OptionalFields.class, "cannot be optional: number", "number = 1");
-        rejects(XcdrTest.OptionalNew.class, "cannot be optional: payload.id", "payload.id = 1");
+        rejects(Broader.OptionalFields.class, "Filter field is null: number", "number = 1");
+        rejects(XcdrTest.OptionalNew.class, "Filter field is null: payload.id", "payload.id = 1");
+        // The same holds for external members without a default, which are not optional.
+        rejects(ExternalKey.class, "Filter field is null: linked.x", "linked.x = 1");
     }
     private static void failure() {
         var filter = compile(Telemetry.class, "id = 20");
