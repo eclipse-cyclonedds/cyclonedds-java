@@ -39,8 +39,13 @@ int main(void) {
       dds_return_t count = dds_take(readers[i], values, info, 8, 8);
       if (count < 0) { ok = 0; break; }
       for (int j = 0; j < count; j++) if (info[j].valid_data) {
-        dds_return_t result = dds_write(writers[i], values[j]);
-        if (result < 0) ok = 0;
+        /* The Java reader may not be discovered here yet, and then it would never get this echo. */
+        dds_publication_matched_status_t matched = {0};
+        while (ok && matched.current_count == 0) {
+          if (dds_get_publication_matched_status(writers[i], &matched) < 0 || dds_time() >= deadline) ok = 0;
+          else if (matched.current_count == 0) dds_sleepfor(DDS_MSECS(5));
+        }
+        if (ok && dds_write(writers[i], values[j]) < 0) ok = 0;
         received++;
       }
       if (count > 0) dds_return_loan(readers[i], values, count);
