@@ -55,6 +55,24 @@ module Literals {
     string text;
   };
   @final struct ExternalKey { @key @external Corner linked; string text; };
+  // Every place where an external structure or union can be without a value.
+  @final union ExternalPart switch (@key long) { case 1: @external Corner corner; default: long number; };
+  @final struct ExternalParts {
+    @key long id; @key @external ExternalPart choice; @key @external ExternalKey nested; @external Corner extra; @external Corner pair[2]; ExternalPart plain;
+  };
+  // Keys that are read back: a union that changes its member, an inherited key, collections and implicit keys.
+  @final union KeyChoice switch (@key long) { case 1: string text; case 2: sequence<long> numbers; case 3: long long wide; };
+  @mutable union MutableChoice switch (@key long) { case 1: string text; default: long number; };
+  @appendable struct KeyBase { @key long id; string note; };
+  @final struct KeyOwner { @key KeyBase base; }; // The same serialized key as its member.
+  @appendable struct KeyDerived : KeyBase { };
+  @final struct KeyPoint { long x; long y; };
+  @mutable struct KeyParts {
+    string before; @key KeyChoice choice; @key MutableChoice other; @key KeyDerived derived; @key Corner corners[2][2];
+    @key KeyChoice choices[2]; @key sequence<Corner> list; @key KeyPoint point; @key string name; long after;
+  };
+  @final struct Bounded { @min(1) @max(5) long numbers[3]; @max(4000000000) unsigned long grid[2][2]; @min(0.5) float ratios[2]; @optional @max(200) octet maybe[2]; };
+  @final union BoundedChoice switch (long) { case 1: @max(5) long numbers[2]; default: string text; };
   // Unsigned storage: every width, through typedefs, inheritance and external members.
   typedef unsigned long long Total;
   @final struct Counters { octet a; uint8 b; unsigned short c; unsigned long d; Total e; long negative; @external @default(1) unsigned long boxed; };

@@ -18,7 +18,7 @@ import java.util.function.Consumer;
 import literals_mapped.*;
 import org.eclipse.cyclonedds.core.cdr.*;
 import org.eclipse.cyclonedds.topic.TypeSupport;
-import org.omg.dds.core.ServiceEnvironment;
+import org.omg.dds.core.*;
 import org.omg.dds.domain.DomainParticipantFactory;
 
 /** Values emitted by the IDL compiler: defaults, range bounds, union labels, constants and key copies. */
@@ -125,10 +125,91 @@ public final class LiteralTest {
             var external = externalWriter.registerInstance(new ExternalKey(new Corner(9, 1), "original"));
             var target = new ExternalKey(new Corner(0, 3), "kept");
             assert externalWriter.getKeyValue(target, external) == target && target.get_linked().equals(new Corner(9, 3)) && target.get_text().equals("kept");
+            // A new holder has no value for external members.
+            assert externalWriter.getKeyValue(external).get_linked().equals(new Corner(9, 0));
+            target = new ExternalKey(null, "kept");
+            assert externalWriter.getKeyValue(target, external) == target && target.get_linked().equals(new Corner(9, 0)) && target.get_text().equals("kept");
+            Checks.rejects(NullPointerException.class, () -> externalWriter.lookupInstance(new ExternalKey()));
+            // Only the key fields of the holder matter: it can hold a value that cannot be written.
+            assert externalWriter.getKeyValue(new ExternalKey(null, ""), external).get_text().isEmpty();
         }
     }
+    private static InstanceHandle received(org.omg.dds.sub.DataReader<?> reader) throws Exception {
+        for (int i = 0; i < 500; i++) {
+            try (var samples = reader.read()) { if (samples.hasNext()) return samples.next().getInstanceHandle().immutableCopy(); }
+            Thread.sleep(10);
+        }
+        throw new AssertionError("No sample");
+    }
+    /** Reads keys back through a live writer and reader. */
+    private static void liveKeys() throws Exception {
+        var env = ServiceEnvironment.createInstance(LiteralTest.class.getClassLoader());
+        try (var participant = DomainParticipantFactory.getInstance(env).createParticipant(115); var publisher = participant.createPublisher(); var subscriber = participant.createSubscriber();
+             var topic = participant.createTopic("ExternalParts", ExternalParts.class); var writer = publisher.createDataWriter(topic); var reader = subscriber.createDataReader(topic)) {
+            var choice = new ExternalPart(); choice.set_corner(new Corner(1, 2));
+            var pair = new Corner[]{new Corner(5, 6), new Corner(7, 8)}; var plain = new ExternalPart(); plain.set_number(4, 9);
+            var handle = writer.registerInstance(new ExternalParts(3, choice, new ExternalKey(new Corner(4, 5), "text"), new Corner(6, 7), pair, plain));
+            var key = writer.getKeyValue(handle);
+            assert key.get_id() == 3 && key.get_choice().get_discriminator() == 1 && key.get_nested().get_linked().get_x() == 4;
+            assert key.get_extra() == null && key.get_pair() == null && key.get_plain().equals(new ExternalPart());
+            writer.write(new ExternalParts(3, choice, new ExternalKey(new Corner(4, 5), "text"), new Corner(6, 7), pair, plain), handle);
+            assert reader.getKeyValue(new ExternalParts(), received(reader)).equals(key);
+        }
+        try (var participant = DomainParticipantFactory.getInstance(env).createParticipant(115); var publisher = participant.createPublisher(); var subscriber = participant.createSubscriber();
+             var topic = participant.createTopic("KeyParts", KeyParts.class); var writer = publisher.createDataWriter(topic); var reader = subscriber.createDataReader(topic)) {
+            var handle = writer.registerInstance(filledParts());
+            writer.write(filledParts(), handle);
+            var received = received(reader);
+            for (int i = 0; i < 50; i++) { keyParts(holder -> writer.getKeyValue(holder, handle)); keyParts(holder -> reader.getKeyValue(holder, received)); }
+            assert writer.lookupInstance(writer.getKeyValue(handle)).equals(handle);
+        }
+        // Topics with equal serialized keys share their instances, also if one type is final and the other appendable.
+        try (var participant = DomainParticipantFactory.getInstance(env).createParticipant(115); var publisher = participant.createPublisher();
+             var base = participant.createTopic("KeyBase", KeyBase.class); var owner = participant.createTopic("KeyOwner", KeyOwner.class);
+             var bases = publisher.createDataWriter(base); var owners = publisher.createDataWriter(owner)) {
+            var key = new KeyBase(5, "");
+            var first = bases.registerInstance(key); var second = owners.registerInstance(new KeyOwner(key));
+            assert bases.getKeyValue(first).equals(key) && owners.getKeyValue(second).get_base().equals(key);
+        }
+    }
+    private static KeyChoice text(String value) { var choice = new KeyChoice(); choice.set_text(value); return choice; }
+    private static KeyChoice wide(long value) { var choice = new KeyChoice(); choice.set_wide(value); return choice; }
+    private static KeyParts filledParts() {
+        var numbers = new KeyChoice(); var values = new org.eclipse.cyclonedds.type.seq.IntegerSequence(); values.add(7); numbers.set_numbers(values);
+        var other = new MutableChoice(); other.set_text("other");
+        var derived = new KeyDerived(); derived.set_id(21); derived.set_note("note");
+        return new KeyParts("before", text("text"), other, derived, new Corner[][]{{new Corner(1, 10), new Corner(2, 20)}, {new Corner(3, 30), new Corner(4, 40)}},
+            new KeyChoice[]{numbers, text("second")}, new java.util.ArrayList<>(java.util.List.of(new Corner(5, 50))), new KeyPoint(8, 9), "name", 99);
+    }
+    /** The native library must not interpret the content of a holder: a union member of it can differ from the one in the key. */
+    private static void keyParts(java.util.function.UnaryOperator<KeyParts> keys) {
+        var value = keys.apply(new KeyParts());
+        assert value.get_choice().get_discriminator() == 1 && value.get_choice().get_text().isEmpty() && value.get_other().get_text().isEmpty() : value;
+        assert value.get_derived().get_id() == 21 && value.get_derived().get_note().isEmpty() : value;
+        assert value.get_corners()[1][1].equals(new Corner(4, 0)) && value.get_corners()[0][1].equals(new Corner(2, 0)) : value;
+        assert value.get_choices()[0].get_numbers().isEmpty() && value.get_choices()[1].get_discriminator() == 1 : value;
+        assert value.get_list().equals(java.util.List.of(new Corner(5, 0))) && value.get_point().equals(new KeyPoint(8, 9)) : value;
+        assert value.get_name().equals("name") && value.get_before().isEmpty() && value.get_after() == 0 : value;
+        // Everything outside the key stays, also the value of a union with the same discriminator.
+        var holder = filledParts(); holder.set_choice(wide(0x4141414141414141L)); holder.set_choices(new KeyChoice[]{wide(-1), text("kept")});
+        holder.get_derived().set_id(0); holder.get_corners()[1][0].set_x(0); holder.set_name("");
+        assert keys.apply(holder) == holder && holder.get_choice().get_text().isEmpty() && holder.get_choices()[0].get_numbers().isEmpty() : holder;
+        assert holder.get_choices()[1].get_text().equals("kept") && holder.get_other().get_text().equals("other") : holder;
+        assert holder.get_derived().get_id() == 21 && holder.get_derived().get_note().equals("note") : holder;
+        assert holder.get_corners()[1][0].equals(new Corner(3, 30)) && holder.get_before().equals("before") && holder.get_after() == 99 && holder.get_name().equals("name") : holder;
+    }
+    /** The bounds of an array apply to every element. */
+    private static void arrayBounds() {
+        var value = new Bounded();
+        value.set_numbers(new int[]{1, 3, 5}); value.set_grid(new int[][]{{0, 1}, {2, (int) 4000000000L}}); value.set_ratios(new float[]{0.5f, 1}); value.set_maybe(null); value.set_maybe(new byte[]{0, (byte) 200});
+        roundtrip(Bounded.codec(), value);
+        Checks.rejects(IllegalArgumentException.class, () -> value.set_numbers(new int[]{1, 2, 6})); Checks.rejects(IllegalArgumentException.class, () -> value.set_numbers(new int[]{0, 2, 3}));
+        Checks.rejects(IllegalArgumentException.class, () -> value.set_grid(new int[][]{{0, 0}, {-1, 0}})); Checks.rejects(IllegalArgumentException.class, () -> value.set_ratios(new float[]{1, Float.NaN}));
+        Checks.rejects(IllegalArgumentException.class, () -> value.set_maybe(new byte[]{0, (byte) 201}));
+        var choice = new BoundedChoice(); choice.set_numbers(new int[]{5, 5}); Checks.rejects(IllegalArgumentException.class, () -> choice.set_numbers(new int[]{5, 6}));
+    }
     public static void main(String[] args) throws Exception {
-        structure(); unions(); constants(); mapped(); keyCopies();
+        structure(); unions(); constants(); mapped(); keyCopies(); liveKeys(); arrayBounds();
         System.out.println("IDL literals: defaults, ranges, union labels, constants and key copies passed");
     }
 }

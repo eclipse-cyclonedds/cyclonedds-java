@@ -53,6 +53,12 @@ static ddsrt_mutex_t type_lock;
 static void init_lock(void) { ddsrt_mutex_init(&type_lock); }
 // Imported DLL data addresses are resolved at runtime on Windows.
 #define CDR_ALLOCATOR (&dds_cdrstream_default_allocator)
+/* The core reads a key into a temporary sample. It sets only the discriminator of a union, and frees the
+   union's member afterwards. The memory of an external union must therefore start as zero. */
+static void *key_malloc(size_t size) { return ddsrt_calloc(1, size); }
+static void *key_realloc(void *memory, size_t size) { return ddsrt_realloc(memory, size); }
+static void key_free(void *memory) { ddsrt_free(memory); }
+static const struct dds_cdrstream_allocator key_allocator = {key_malloc, key_realloc, key_free};
 
 static const struct java_type *as_type(const struct ddsi_sertype *t) { return (const struct java_type *) t; }
 static const struct java_data *as_data(const struct ddsi_serdata *d) { return (const struct java_data *) d; }
@@ -109,19 +115,19 @@ static struct ddsi_serdata *finish_data(struct java_data *d) {
   dds_istream_t is;
   dds_istream_init_well_formed(&is, actual, normalized, version);
   dds_ostream_t os;
-  dds_ostream_init(&os, CDR_ALLOCATOR, 0, DDSI_RTPS_CDR_ENC_VERSION_2);
+  dds_ostream_init(&os, &key_allocator, 0, DDSI_RTPS_CDR_ENC_VERSION_2);
   bool ok;
   if (d->base.kind == SDK_KEY) {
-    dds_stream_extract_key_from_key(&is, &os, DDS_CDR_KEY_SERIALIZATION_SAMPLE, CDR_ALLOCATOR, &t->desc);
+    dds_stream_extract_key_from_key(&is, &os, DDS_CDR_KEY_SERIALIZATION_SAMPLE, &key_allocator, &t->desc);
     ok = true;
-  } else ok = dds_stream_extract_key_from_data(&is, &os, CDR_ALLOCATOR, &t->desc);
+  } else ok = dds_stream_extract_key_from_data(&is, &os, &key_allocator, &t->desc);
   if (ok) {
     d->key_size = os.m_index;
     d->key = ddsrt_malloc(d->key_size ? d->key_size : 1);
     if (!d->key) ok = false;
     else if (d->key_size) memcpy(d->key, os.m_buffer, d->key_size);
   }
-  dds_ostream_fini(&os, CDR_ALLOCATOR);
+  dds_ostream_fini(&os, &key_allocator);
   if (!ok) goto invalid;
   unsigned char hash[16];
   digest(d->key, d->key_size, hash);
@@ -183,8 +189,8 @@ static struct ddsi_serdata *key_from_data(const struct ddsi_serdata *data, enum 
   dds_istream_t is;
   dds_istream_init_well_formed(&is, source->key_size, source->key, DDSI_RTPS_CDR_ENC_VERSION_2);
   dds_ostream_t os;
-  dds_ostream_init(&os, CDR_ALLOCATOR, 0, version);
-  dds_stream_extract_key_from_key(&is, &os, DDS_CDR_KEY_SERIALIZATION_SAMPLE, CDR_ALLOCATOR, &type->desc);
+  dds_ostream_init(&os, &key_allocator, 0, version);
+  dds_stream_extract_key_from_key(&is, &os, DDS_CDR_KEY_SERIALIZATION_SAMPLE, &key_allocator, &type->desc);
   struct java_data *key = new_data(data->type, SDK_KEY, (size_t) os.m_index + 4);
   if (key) {
     key->bytes[1] = version == DDSI_RTPS_CDR_ENC_VERSION_1
@@ -194,7 +200,7 @@ static struct ddsi_serdata *key_from_data(const struct ddsi_serdata *data, enum 
 #endif
     if (os.m_index) memcpy(key->bytes + 4, os.m_buffer, os.m_index);
   }
-  dds_ostream_fini(&os, CDR_ALLOCATOR);
+  dds_ostream_fini(&os, &key_allocator);
   return key ? finish_data(key) : NULL;
 }
 
@@ -221,13 +227,13 @@ static void hash_key(const struct java_data *d, bool force_md5, struct ddsi_keyh
   dds_istream_t is;
   dds_istream_init_well_formed(&is, d->key_size, d->key, DDSI_RTPS_CDR_ENC_VERSION_2);
   dds_ostreamBE_t os;
-  dds_ostreamBE_init(&os, CDR_ALLOCATOR, 16, DDSI_RTPS_CDR_ENC_VERSION_2);
-  dds_stream_extract_keyBE_from_key(&is, &os, DDS_CDR_KEY_SERIALIZATION_KEYHASH, CDR_ALLOCATOR, &t->desc);
+  dds_ostreamBE_init(&os, &key_allocator, 16, DDSI_RTPS_CDR_ENC_VERSION_2);
+  dds_stream_extract_keyBE_from_key(&is, &os, DDS_CDR_KEY_SERIALIZATION_KEYHASH, &key_allocator, &t->desc);
   /* Mutable XCDR2 key samples contain member headers, but their canonical
      key-hash form does not. Match the core's maximum-size flag for that form. */
   if (force_md5 || !(t->desc.flagset & DDS_TOPIC_FIXED_KEY_XCDR2_KEYHASH)) digest(os.x.m_buffer, os.x.m_index, out->value);
   else if (os.x.m_index <= 16) memcpy(out->value, os.x.m_buffer, os.x.m_index);
-  dds_ostreamBE_fini(&os, CDR_ALLOCATOR);
+  dds_ostreamBE_fini(&os, &key_allocator);
 }
 
 static struct ddsi_serdata *from_keyhash(const struct ddsi_sertype *type, const struct ddsi_keyhash *hash) {
@@ -302,8 +308,10 @@ static struct ddsi_serdata *to_untyped(const struct ddsi_serdata *base) {
 }
 static bool untyped_to_sample(const struct ddsi_sertype *type, const struct ddsi_serdata *data,
     void *sample, void **buffer, void *limit) {
-  (void) type;
-  return to_sample(data, sample, buffer, limit);
+  if (!to_sample(data, sample, buffer, limit)) return false;
+  /* Topics share the instances of equal serialized keys, so the data can come from another type. */
+  ((struct java_sample *) sample)->bytes[1] = (unsigned char) ((as_data(data)->bytes[1] & 1) + 6 + 2 * as_type(type)->extensibility);
+  return true;
 }
 
 bool java_reencode_key(const struct ddsi_sertype *type, struct java_sample *sample, bool xcdr1) {
@@ -496,51 +504,9 @@ dds_entity_t java_create_topic(dds_entity_t participant, const char *topic_name,
 
 /* Reuse the core's descriptor interpreter for nested keys and declaration order.
    Start from the holder, so non-key fields survive getKeyValue(holder, handle). */
-bool java_merge_key(const struct ddsi_sertype *type, const struct java_sample *key, struct java_sample *value) {
-  const struct java_type *t = as_type(type);
-  ddsrt_iovec_t key_iov = {.iov_base = key->bytes, .iov_len = key->size};
-  struct ddsi_serdata *key_sd = from_iov(type, SDK_KEY, 1, &key_iov, key->size);
-  if (!key_sd) return false; /* A foreign handle must never reach the unchecked stream reader. */
-  struct ddsi_serdata *sd = ddsi_serdata_from_sample(type, SDK_DATA, value);
-  if (!sd) { ddsi_serdata_unref(key_sd); return false; }
-  void *sample = ddsrt_calloc(1, t->desc.size);
-  if (!sample) { ddsi_serdata_unref(sd); ddsi_serdata_unref(key_sd); return false; }
-  const struct java_data *merge_data[] = {as_data(sd), as_data(key_sd)};
-  for (size_t i = 0; i < 2; i++) {
-    const struct java_data *v = merge_data[i]; uint32_t actual;
-#if DDSRT_ENDIAN == DDSRT_LITTLE_ENDIAN
-    bool swap = !(v->bytes[1] & 1);
-#else
-    bool swap = (v->bytes[1] & 1) != 0;
-#endif
-    if (dds_stream_normalize(v->bytes + 4, v->size - 4 - (v->bytes[3] & 3), swap,
-        v->bytes[1] < 4 ? DDSI_RTPS_CDR_ENC_VERSION_1 : DDSI_RTPS_CDR_ENC_VERSION_2, &t->desc, i == 1, &actual) != DDS_STREAM_NORMALIZE_SUCCESS) {
-      ddsrt_free(sample); ddsi_serdata_unref(sd); ddsi_serdata_unref(key_sd); return false;
-    }
-  }
-  dds_istream_t is;
-  dds_istream_init_well_formed(&is, as_data(sd)->size - 4, as_data(sd)->bytes + 4,
-      as_data(sd)->bytes[1] < 4 ? DDSI_RTPS_CDR_ENC_VERSION_1 : DDSI_RTPS_CDR_ENC_VERSION_2);
-  dds_stream_read_sample(&is, sample, CDR_ALLOCATOR, &t->desc);
-  dds_istream_init_well_formed(&is, as_data(key_sd)->size - 4, as_data(key_sd)->bytes + 4, DDSI_RTPS_CDR_ENC_VERSION_2);
-  dds_stream_read_key(&is, sample, CDR_ALLOCATOR, &t->desc);
-  dds_ostream_t os;
-  dds_ostream_init(&os, CDR_ALLOCATOR, 0, DDSI_RTPS_CDR_ENC_VERSION_2);
-  bool ok = dds_stream_write_sample(&os, CDR_ALLOCATOR, sample, &t->desc);
-  if (ok) {
-    unsigned char *bytes = ddsrt_malloc(4 + os.m_index);
-    if (!bytes) { dds_ostream_fini(&os, CDR_ALLOCATOR); dds_stream_free_sample(sample, CDR_ALLOCATOR, t->desc.ops.ops); ddsrt_free(sample); ddsi_serdata_unref(sd); ddsi_serdata_unref(key_sd); return false; }
-    memset(bytes, 0, 4);
-#if DDSRT_ENDIAN == DDSRT_LITTLE_ENDIAN
-    bytes[1] = 7 + 2 * t->extensibility;
-#else
-    bytes[1] = 6 + 2 * t->extensibility;
-#endif
-    memcpy(bytes + 4, os.m_buffer, os.m_index);
-    value->bytes = bytes; value->size = 4 + os.m_index;
-  }
-  dds_ostream_fini(&os, CDR_ALLOCATOR);
-  dds_stream_free_sample(sample, CDR_ALLOCATOR, t->desc.ops.ops);
-  ddsrt_free(sample); ddsi_serdata_unref(sd); ddsi_serdata_unref(key_sd);
-  return ok;
+bool java_valid_key(const struct ddsi_sertype *type, const struct java_sample *key) {
+  ddsrt_iovec_t iov = {.iov_base = key->bytes, .iov_len = key->size};
+  struct ddsi_serdata *sd = from_iov(type, SDK_KEY, 1, &iov, key->size);
+  if (sd) ddsi_serdata_unref(sd);
+  return sd != NULL;
 }

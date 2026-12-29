@@ -68,9 +68,11 @@ value first, followed by its own members:
 
 Codecs flatten inherited members in the enclosing wire representation, including
 mutable member IDs. Key reconstruction includes inherited keys and preserves
-non-key holder values. Final, appendable and mutable inheritance are tested
-against C. Cyclone warns that evolving an appendable base is unsafe; use mutable
-inheritance for schemas whose base members must evolve.
+non-key holder values. With Cyclone DDS 11.1.1, the generator rejects a key that
+contains a derived structure with members of its own, because that core cannot
+create its topic; later cores support it. Final, appendable and mutable
+inheritance are tested against C. Cyclone warns that evolving an appendable base
+is unsafe; use mutable inheritance for schemas whose base members must evolve.
 
 Codec/type-support static methods are vendor conveniences, outside the OMG
 mapping. Every generated type has a class-specific ``$codec$TypeName()`` and
@@ -192,8 +194,9 @@ The backend supports the following annotations for its implemented type mappings
 * ``@key`` and ``@must_understand`` control keys and mutable member handling.
 * ``@default``, ``@default_literal`` and ``@value`` determine defaults and enum values.
 * ``@min``, ``@max`` and ``@range`` validate setters, including unsigned storage
-  patterns. A bound that does not fit in a ``float`` or ``double`` member is
-  rejected. ``@unit`` has no Java representation change.
+  patterns and every element of an array. A bound that does not fit in a ``float``
+  or ``double`` member is rejected. ``@unit`` has no Java representation change.
+  ``@default`` is not supported for arrays.
 * Enum ``@bit_bound`` selects 8/16/32-bit XCDR2 storage while preserving a Java enum.
 * User-defined scalar/string/enum annotations map to runtime Java annotations on
   classes, fields, accessors, enum constants and module packages. Each annotation

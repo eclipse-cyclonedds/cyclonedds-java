@@ -586,8 +586,9 @@ final class Entities {
             long value = Values.handleValue(instance, env);
             if (value == 0) throw new IllegalArgumentException("A non-nil instance handle is required");
             var codec = ((CycloneTypeSupport<Object>) type).codec();
-            Object result = codec.read(new CdrReader(Native.keyValue(handle, value, encode(holder))));
-            if (type.binding().hasKey()) codec.copyKeys(holder, result);
+            type.getType().cast(holder);
+            byte[] key = Native.keyValue(handle, value);
+            if (type.binding().hasKey()) codec.copyKeys(holder, codec.read(CdrReader.ofKey(key)));
             return holder;
         }
         private long timestamp(Object[] args, int offset) {

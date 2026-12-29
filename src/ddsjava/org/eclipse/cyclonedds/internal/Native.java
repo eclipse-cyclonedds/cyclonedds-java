@@ -67,7 +67,7 @@ public final class Native {
     public static native WireSample[] read(int reader, int maxSamples);
     public static native WireSample[] select(int reader, int maxSamples, boolean take, int stateMask, long instance);
     public static native WireSample[] selectNext(int reader, int maxSamples, boolean take, int stateMask, long instance);
-    public static native byte[] keyValue(int entity, long instance, byte[] holder);
+    public static native byte[] keyValue(int entity, long instance);
     public static native long[] status(int entity, int kind);
     public static native long listenerCreate(Object receiver);
     public static native void listenerSet(int entity, long context, int mask);

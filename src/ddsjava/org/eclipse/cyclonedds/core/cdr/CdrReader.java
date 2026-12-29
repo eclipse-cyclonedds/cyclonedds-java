@@ -62,7 +62,14 @@ public final class CdrReader {
     private final int encapsulation;
     private final java.util.ArrayDeque<Integer> limits = new java.util.ArrayDeque<>();
 
-    public CdrReader(byte[] bytes) {
+    private final boolean key;
+    /** Reads a serialized key: generated codecs read its key fields and leave the others at their default. */
+    public static CdrReader ofKey(byte[] bytes) { return new CdrReader(bytes, true); }
+    public boolean isKey() { return key; }
+
+    public CdrReader(byte[] bytes) { this(bytes, false); }
+    private CdrReader(byte[] bytes, boolean key) {
+        this.key = key;
         Objects.requireNonNull(bytes);
         if (bytes.length < 4) throw malformed("Missing encapsulation");
         int id = (Byte.toUnsignedInt(bytes[0]) << 8) | Byte.toUnsignedInt(bytes[1]);

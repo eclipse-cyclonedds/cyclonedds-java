@@ -1016,7 +1016,7 @@ JNIEXPORT jobjectArray JNICALL JNI_METHOD(selectNext)(JNIEnv *env, jclass cls, j
   UNUSED_CLASS;
   return read_samples(env, reader, maximum, take, (uint32_t) mask, (dds_instance_handle_t) instance, true);
 }
-JNIEXPORT jbyteArray JNICALL JNI_METHOD(keyValue)(JNIEnv *env, jclass cls, jint entity, jlong instance, jbyteArray holder) {
+JNIEXPORT jbyteArray JNICALL JNI_METHOD(keyValue)(JNIEnv *env, jclass cls, jint entity, jlong instance) {
   UNUSED_CLASS;
   const struct ddsi_sertype *type;
   dds_return_t rc = dds_get_entity_sertype(entity, &type);
@@ -1024,16 +1024,11 @@ JNIEXPORT jbyteArray JNICALL JNI_METHOD(keyValue)(JNIEnv *env, jclass cls, jint 
   struct java_sample key = {0};
   rc = dds_instance_get_key(entity, (dds_instance_handle_t) instance, &key);
   if (rc < 0) { fail(env, "dds_instance_get_key", rc); return NULL; }
-  uint32_t holder_size = (uint32_t) (*env)->GetArrayLength(env, holder);
-  jbyte *bytes = (*env)->GetByteArrayElements(env, holder, NULL);
-  struct java_sample value = {(unsigned char *) bytes, holder_size, SDK_DATA};
-  bool ok = bytes && java_merge_key(type, &key, &value);
-  if (bytes) (*env)->ReleaseByteArrayElements(env, holder, bytes, JNI_ABORT);
+  jbyteArray result = NULL;
+  if (!java_valid_key(type, &key)) fail(env, "Decode instance key", DDS_RETCODE_BAD_PARAMETER);
+  else if ((result = (*env)->NewByteArray(env, (jsize) key.size)) != NULL)
+    (*env)->SetByteArrayRegion(env, result, 0, (jsize) key.size, (jbyte *) key.bytes);
   ddsrt_free(key.bytes);
-  if (!ok) { fail(env, "Decode instance key", DDS_RETCODE_BAD_PARAMETER); return NULL; }
-  jbyteArray result = (*env)->NewByteArray(env, (jsize) value.size);
-  if (result) (*env)->SetByteArrayRegion(env, result, 0, (jsize) value.size, (jbyte *) value.bytes);
-  ddsrt_free(value.bytes);
   return result;
 }
 

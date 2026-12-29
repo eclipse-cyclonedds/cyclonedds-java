@@ -54,4 +54,13 @@ reject_text(FloatMaximum "module M { @final struct Item { @max(1e300) float x; }
 reject_text(FloatMinimum "module M { @final struct Item { @range(min=-1e300, max=1) float x; }; };" "minimum bound does not fit in float")
 reject_text(FloatBranch "module M { @final union Item switch (long) { case 1: @max(1e39) float x; }; };"
   "maximum bound does not fit in float")
+reject_text(ArrayDefault "module M { @final struct Item { @default(5) long x[3]; }; };" "@default is not supported for the array x")
+# Core 11.1.1 cannot use a structure that inherits from another one as a key. Newer ones can.
+file(WRITE "${OUTPUT}/DerivedKey.idl" "module M { @final struct Base { @key long x; }; @final struct Part : Base { long y; }; @final struct Item { @key sequence<Part> parts; }; };\n")
+file(MAKE_DIRECTORY "${OUTPUT}/DerivedKeyCheck")
+execute_process(COMMAND "${IDLC}" -l "${BACKEND}" -o "${OUTPUT}/DerivedKeyCheck" "${OUTPUT}/DerivedKey.idl"
+  RESULT_VARIABLE result ERROR_VARIABLE error)
+if(NOT result EQUAL 0 AND NOT error MATCHES "the key of Item contains a structure that inherits from another one")
+  message(FATAL_ERROR "Unexpected result for DerivedKey: ${error}")
+endif()
 reject_text(NoTypeInformation "module M { @final struct Item { long x; }; };" "XTypes type information is required; do not pass -t" -t)
