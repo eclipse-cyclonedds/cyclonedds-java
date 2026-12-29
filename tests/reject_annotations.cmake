@@ -65,7 +65,8 @@ file(WRITE "${OUTPUT}/DerivedKey.idl" "module M { @final struct Base { @key long
 file(MAKE_DIRECTORY "${OUTPUT}/DerivedKeyCheck")
 execute_process(COMMAND "${IDLC}" -l "${BACKEND}" -o "${OUTPUT}/DerivedKeyCheck" "${OUTPUT}/DerivedKey.idl"
   RESULT_VARIABLE result ERROR_VARIABLE error)
-if(NOT result EQUAL 0 AND NOT error MATCHES "the key of Item contains a structure that inherits from another one")
+if((NOT REVISED_KEYS AND result EQUAL 0) OR
+   (NOT result EQUAL 0 AND NOT error MATCHES "the key of Item contains a structure that inherits from another one"))
   message(FATAL_ERROR "Unexpected result for DerivedKey: ${error}")
 endif()
 reject_text(NoTypeInformation "module M { @final struct Item { long x; }; };" "XTypes type information is required; do not pass -t" -t)

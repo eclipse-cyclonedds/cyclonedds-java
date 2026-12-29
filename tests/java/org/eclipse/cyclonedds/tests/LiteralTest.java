@@ -262,8 +262,12 @@ public final class LiteralTest {
             var value = new nested_derived.T();
             var handle = writer.registerInstance(value);
             writer.write(value, handle);
-            assert writer.lookupInstance(value).equals(handle);
+            var other = new nested_derived.T(); other.set_i(new nested_derived.Inner(new nested_derived.Derived(new nested_derived.Base(1), 2)));
+            assert writer.lookupInstance(other).equals(handle);
         }
+        // A topic of the nested type itself needs a newer core.
+        if (LiteralTest.class.getClassLoader().getResource("nested_keylist/T.class") != null) nested_derived.Inner.typeSupport();
+        else Checks.rejects(UnsupportedOperationException.class, () -> nested_derived.Inner.typeSupport());
     }
     /** A keylist leaves the members of the base out of the key, also inside another structure. Needs a newer core. */
     private static void nestedKeylist() throws Exception {
@@ -288,6 +292,9 @@ public final class LiteralTest {
             var one = writer.registerInstance(make.apply(1, 1));
             assert !five.equals(one);
             assert writer.lookupInstance(make.apply(2, 5)).equals(five);
+            // Only y is copied into the holder.
+            T holder = writer.getKeyValue(make.apply(7, 0), five);
+            assert holder.equals(make.apply(7, 5)) : holder;
             writer.write(make.apply(1, 5), five); writer.write(make.apply(1, 1), one);
             writer.dispose(InstanceHandle.nilHandle(env), make.apply(1, 5));
             assert reader.lookupInstance(make.apply(3, 5)).equals(five);

@@ -919,8 +919,13 @@ static idl_retcode_t emit_struct(FILE *out, const idl_pstate_t *pstate, const id
   /* A base can be extended in a separately compiled IDL file. Type-specific
      varargs keep zero-argument calls typed without incompatible static method
      hiding, and overload resolution selects the most-derived class. */
-  fprintf(out, "    public static org.eclipse.cyclonedds.topic.TypeSupport.Codec<%s> codec(%s... unused) { return $CODEC; }\n    public static org.eclipse.cyclonedds.topic.TypeSupport<%s> typeSupport(%s... unused) { return $TYPE; }\n", name, name, name, name);
-  fprintf(out, "    public static org.eclipse.cyclonedds.topic.TypeSupport.Codec<%s> $codec$%s() { return $CODEC; }\n    public static org.eclipse.cyclonedds.topic.TypeSupport<%s> $typeSupport$%s() { return $TYPE; }\n", name, name, name, name);
+  /* Such a type can be part of another one, but the core would crash on a topic of it. Topics are refused before
+     any output, so this is a structure that is only nested. */
+  const char *topic_type = !CORE_REVISED_KEYS && derived_key(node, false, 0)
+    ? "throw new java.lang.UnsupportedOperationException(\"This Cyclone DDS core cannot create a topic with a derived structure in its key\");"
+    : "return $TYPE;";
+  fprintf(out, "    public static org.eclipse.cyclonedds.topic.TypeSupport.Codec<%s> codec(%s... unused) { return $CODEC; }\n    public static org.eclipse.cyclonedds.topic.TypeSupport<%s> typeSupport(%s... unused) { %s }\n", name, name, name, name, topic_type);
+  fprintf(out, "    public static org.eclipse.cyclonedds.topic.TypeSupport.Codec<%s> $codec$%s() { return $CODEC; }\n    public static org.eclipse.cyclonedds.topic.TypeSupport<%s> $typeSupport$%s() { %s }\n", name, name, name, name, topic_type);
   emit_verbatim(out, &node->node, "END_DECLARATION");
   fputs("}\n", out);
   free(dds_name); free(blobs.typeinfo); free(blobs.typemap); return IDL_RETCODE_OK;

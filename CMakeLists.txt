@@ -190,6 +190,8 @@ if(BUILD_TESTING)
   endif()
   include(CheckSymbolExists)
   set(CMAKE_REQUIRED_LIBRARIES CycloneDDS::ddsc)
+  # Check again each time, the core can have changed.
+  unset(CYCLONEDDS_HAS_REVISED_KEYS CACHE)
   # Defined since the core can use a structure that inherits from another one inside a key.
   check_symbol_exists(DDS_TOPIC_KEY_NO_ALLOC "dds/ddsc/dds_opcodes.h" CYCLONEDDS_HAS_REVISED_KEYS)
   unset(CMAKE_REQUIRED_LIBRARIES)
@@ -376,6 +378,7 @@ if(BUILD_TESTING)
   add_test(NAME reject-annotation-schemas COMMAND ${CMAKE_COMMAND}
     "-DIDLC=$<TARGET_FILE:CycloneDDS::idlc>" "-DBACKEND=$<TARGET_FILE:idljava>"
     "-DINPUT_DIR=${PROJECT_SOURCE_DIR}/tests/idl" "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/rejected-annotations"
+    "-DREVISED_KEYS=${CYCLONEDDS_HAS_REVISED_KEYS}"
     -P "${PROJECT_SOURCE_DIR}/tests/reject_annotations.cmake")
   add_test(NAME reject-values COMMAND ${CMAKE_COMMAND}
     "-DIDLC=$<TARGET_FILE:CycloneDDS::idlc>" "-DBACKEND=$<TARGET_FILE:idljava>"

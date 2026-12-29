@@ -66,6 +66,10 @@ public final class CdrMutationTest {
                 var type = Class.forName(name);
                 try { result.put(name, (TypeSupport<Object>) type.getMethod("$typeSupport$" + type.getSimpleName()).invoke(null)); }
                 catch (NoSuchMethodException ignored) { /* Enumerations, bit masks and constants have no type support. */ }
+                catch (java.lang.reflect.InvocationTargetException e) {
+                    // The core cannot create a topic of a few types, which are only tested as members of others.
+                    if (!(e.getCause() instanceof UnsupportedOperationException)) throw e;
+                }
             }
         }
         return result;
