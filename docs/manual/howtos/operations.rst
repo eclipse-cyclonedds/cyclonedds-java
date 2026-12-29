@@ -63,6 +63,7 @@ sensitive.
   index: ``position.x``, ``path[0].x``, ``grid[1][2]``.
 * Literals: integers (also ``0x1F``), decimals, ``TRUE``, ``FALSE``, strings, always in
   single quotes, with ``''`` for a quote, enumerators, and ``%n`` parameters.
+  A parameter value does not need quotes: next to a string it is always text.
 * Comparisons: ``= != <> < <= > >=``, ``BETWEEN``, ``IN``, ``LIKE`` with the wildcards
   ``%`` and ``_``, combined with ``AND``, ``OR``, ``NOT`` and parentheses.
 

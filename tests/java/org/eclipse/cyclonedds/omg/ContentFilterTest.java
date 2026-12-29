@@ -193,8 +193,37 @@ public final class ContentFilterTest {
         rejects(Telemetry.class, "Unknown function", "SQRT(id) = 1"); rejects(Telemetry.class, "takes 2 arguments", "MOD(id) = 1"); rejects(Telemetry.class, "takes 1 argument", "ABS(id, 2) = 1"); rejects(Telemetry.class, "MOD requires integers", "MOD(id, 1.5) = 1");
         rejects(Telemetry.class, "ABS requires", "ABS(label) = 1"); rejects(Telemetry.class, "UPPER requires", "UPPER(id) = 'X'"); rejects(Telemetry.class, "Unexpected token", "ABS() = 1"); rejects(Telemetry.class, "Expected )", "ABS(id = 1");
         rejects(Telemetry.class, "ESCAPE requires", "label LIKE 'a' ESCAPE 'ab'"); rejects(Telemetry.class, "ESCAPE requires", "label LIKE 'a' ESCAPE label"); rejects(Telemetry.class, "Invalid escape", "label LIKE 'a!b' ESCAPE '!'"); rejects(Telemetry.class, "Invalid escape", "label LIKE 'a!' ESCAPE '!'");
-        rejects(Telemetry.class, "Number out of range", "id < 1e999999999"); rejects(Telemetry.class, "Number out of range", "id > %0", "1e-999999999");
+        rejects(Telemetry.class, "Number out of range", "id < 1e999999999"); rejects(Telemetry.class, "Incompatible operands", "id > %0", "1e-999999999");
+        // The text of a sample cannot break the filter: a pattern with an invalid escape has no result.
+        value.set_label("a!"); var pattern = compile(Telemetry.class, "'a!' LIKE label ESCAPE '!'");
+        assert !matches(pattern, value); pattern.checkFailure(); value.set_label("a!!"); assert matches(pattern, value); pattern.checkFailure();
+        // A parameter without quotes is text next to a string, and a number, truth value or enumerator elsewhere.
+        for (String text : List.of("10L", "0x1F", "42", "1.50", "TRUE", "1e999999999", "plain")) {
+            value.set_label(text);
+            check(true, value, "label = %0", text); check(true, value, "%0 = label", text); check(true, value, "label IN ('other', %0)", text); check(true, value, "label LIKE %0", text); check(true, value, "UPPER(label) = UPPER(%0)", text);
+            check(true, value, "label BETWEEN %0 AND %0", text);
+        }
+        check(true, value, "id = %0", "0x14"); check(true, value, "id = %0", "20L"); check(true, value, "active = %0", "TRUE"); check(true, value, "color = %0", "1");
+        rejects(Telemetry.class, "Incompatible operands", "id = %0", "'20'"); rejects(Telemetry.class, "Incompatible operands", "id = %0", "text");
         rejects(Telemetry.class, "ORDER BY is not supported", "id = 1 ORDER BY id");
+    }
+    /** Long lists are evaluated without recursion, also on a small stack such as that of a native thread. */
+    private static void lengths() throws Exception {
+        var value = telemetry(); // id 20
+        String numbers = String.join(", ", java.util.stream.IntStream.range(100, 30_100).mapToObj(Integer::toString).toList());
+        String comparisons = String.join(" OR ", java.util.stream.IntStream.range(100, 10_100).mapToObj(i -> "id = " + i).toList());
+        var error = new Throwable[1];
+        var thread = new Thread(null, () -> {
+            check(false, value, "id IN (" + numbers + ")"); check(true, value, "id IN (" + numbers + ", 20)"); check(true, value, "id NOT IN (" + numbers + ")");
+            check(false, value, comparisons); check(true, value, comparisons + " OR id = 20"); check(true, value, comparisons.replace(" OR ", " AND ").replace(" = ", " <> "));
+        }, "small-stack", 256 * 1024);
+        thread.setUncaughtExceptionHandler((t, e) -> error[0] = e); thread.start(); thread.join();
+        if (error[0] != null) throw new AssertionError(error[0]);
+        // Whatever still needs too much stack is reported instead of dropping samples.
+        var deep = compile(Telemetry.class, "id" + " + 0".repeat(200_000) + " = 20");
+        thread = new Thread(null, () -> matches(deep, value), "small-stack", 256 * 1024);
+        thread.setUncaughtExceptionHandler((t, e) -> error[0] = e); thread.start(); thread.join();
+        assert error[0] instanceof IllegalArgumentException e && e.getCause().getMessage().contains("nested too deeply") : error[0];
     }
     /** Random token sequences either compile or raise the documented exception. */
     private static void garbage() {
@@ -231,9 +260,9 @@ public final class ContentFilterTest {
         try { filter.checkFailure(); } catch (IllegalArgumentException error) { assert error.getCause() != null; return; }
         throw new AssertionError("The evaluation failure was lost");
     }
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         env = ServiceEnvironment.createInstance(ContentFilterTest.class.getClassLoader());
-        operators(); operands(); unsigned(); arithmetic(); functions(); collections(); unknown(); conditions(); garbage(); rejection(); failure();
+        operators(); operands(); unsigned(); arithmetic(); functions(); collections(); unknown(); conditions(); lengths(); garbage(); rejection(); failure();
         System.out.println("Content filters: operators, precedence, operand types, unsigned fields, arithmetic, functions, collections, unknown values, rejection and failure reporting passed");
     }
 }

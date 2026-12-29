@@ -33,6 +33,7 @@ final class ContentFilter {
     public boolean matches(byte[] cdr) {
         try { return Boolean.TRUE.equals(condition.apply(type.binding().codec().read(new CdrReader(cdr)))); }
         catch (RuntimeException error) { failure = error; return false; }
+        catch (StackOverflowError error) { failure = new IllegalArgumentException("The filter expression is nested too deeply", error); return false; }
     }
     void checkFailure() {
         RuntimeException error = failure;
