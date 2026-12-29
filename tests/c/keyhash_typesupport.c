@@ -102,6 +102,8 @@ static void compare(dds_entity_t participant, const dds_topic_descriptor_t *desc
 }
 
 /* Reversible: a received key hash must be turned back into the same key. */
+#define XCDR2_ONLY(type, keyed, reversible, ...) do { KeyHash_##type sample = __VA_ARGS__; \
+  compare(participant, &KeyHash_##type##_desc, #type, &sample, keyed, reversible, DDS_DATA_REPRESENTATION_XCDR2); } while (0)
 #define BOTH(type, keyed, reversible, ...) do { KeyHash_##type sample = __VA_ARGS__; \
   compare(participant, &KeyHash_##type##_desc, #type, &sample, keyed, reversible, DDS_DATA_REPRESENTATION_XCDR1); \
   compare(participant, &KeyHash_##type##_desc, #type, &sample, keyed, reversible, DDS_DATA_REPRESENTATION_XCDR2); } while (0)
@@ -123,7 +125,16 @@ int main(void) {
   BOTH(Appendable, true, true, {4, 0, 9});
   BOTH(AppendableSmall, true, true, {4, 9});
   BOTH(AppendableWide, true, true, {1, 2, 3, 4, 9});
-  /* Mutable key samples need member headers; like the core, reject instead of guessing. */
+  BOTH(AppendablePadded, true, true, {0x01020304, 0x1112131415161718, 9});
+  BOTH(AppendablePadded, true, true, {12, 0x0000000500000006, 9});
+  BOTH(AppendablePadded, true, true, {0, 0, 9});
+  BOTH(AppendableBoundary, true, true, {0x01020304, 0x1112131415161718, 0x21222324, 9});
+  BOTH(AppendableLeading, true, true, {0x1112131415161718, 0x01020304, 9});
+  BOTH(AppendableExact, true, true, {0x1112131415161718, 1.5, 9});
+  BOTH(AppendableTrailing, true, true, {0x01020304, 5, 0x1112131415161718, 9});
+  /* Nested delimiters and the member headers of mutable key samples are not reconstructed: reject instead of guessing. */
+  XCDR2_ONLY(AppendableNested, true, false, {7, {0x1112131415161718}, 9});
+  XCDR2_ONLY(AppendableNested, true, false, {8, {5}, 9});
   BOTH(Mutable, true, false, {0x01020304, 0x05060708, 0x090a0b0c, 0x0d0e0f10, 9});
   BOTH(MutableSmall, true, false, {0x01020304, 9});
   BOTH(MutableSmall, true, false, {0, 9});

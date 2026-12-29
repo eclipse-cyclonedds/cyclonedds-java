@@ -25,6 +25,15 @@ module KeyHash {
   @appendable struct Appendable { @key long a; @key long b; long value; };
   @appendable struct AppendableSmall { @key long a; long value; };
   @appendable struct AppendableWide { @key long a; @key long b; @key long c; @key long d; long value; };
+  /* 8-byte members at offset 4, 0 and 8 of the hash; XCDR1 pads only the first. */
+  @appendable struct AppendablePadded { @key long a; @key long long b; long value; };
+  @appendable struct AppendableBoundary { @key long a; @key long long b; @key long c; long value; };
+  @appendable struct AppendableLeading { @key long long a; @key long b; long value; };
+  @appendable struct AppendableExact { @key long long a; @key double b; long value; };
+  @appendable struct AppendableTrailing { @key long a; @key octet b; @key long long c; long value; };
+  /* The core has no XCDR1 form for an appendable type inside another type. */
+  @appendable struct Inner { long long a; };
+  @final struct AppendableNested { @key long a; @key Inner b; long value; };
   /* The key-hash form is 16 bytes; the key sample is larger because of member headers. */
   @mutable struct Mutable { @key @id(1) long a; @key @id(2) long b; @key @id(3) long c; @key @id(4) long d; @id(5) long value; };
   @mutable struct MutableSmall { @key @id(1) long a; @id(5) long value; };
