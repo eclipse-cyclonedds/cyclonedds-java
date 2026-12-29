@@ -72,8 +72,13 @@ public final class QosExtensionsTest {
             var q = participantQos.withPolicy(cf.IgnoreLocal().withKind(kind));
             assert Discovery.qos(env, DomainParticipantQos.class, Native.roundTripQos(Policies.nativeQos(q))).get(IgnoreLocal.class).getKind() == kind;
         }
+        // Same defaults as the core: a reader must match writers that send no type information.
+        assert !cf.TypeConsistency().isForceTypeValidation();
+        var defaults = Policies.defaults(env, DataReaderQos.class, false);
+        assert !((TypeConsistency) Discovery.qos(env, DataReaderQos.class, Native.roundTripQos(Policies.nativeQos(defaults)))
+            .get(TypeConsistencyEnforcement.class)).isForceTypeValidation();
         var tc = cf.TypeConsistency().withAssignableTypeConsistency().withIgnoreSequenceBounds(false).withIgnoreStringBounds(false)
-            .withIgnoreMemberNames(true).withPreventTypeWidening(true).withForceTypeValidation(false);
+            .withIgnoreMemberNames(true).withPreventTypeWidening(true).withForceTypeValidation(true);
         var rq = Policies.defaults(env, DataReaderQos.class, false).withPolicies(tc, cf.PsmxInstances().withNames(List.of("one", "two")));
         var readerSnapshot = Discovery.qos(env, DataReaderQos.class, Native.roundTripQos(Policies.nativeQos(rq)));
         assert readerSnapshot.get(TypeConsistencyEnforcement.class).equals(tc);
