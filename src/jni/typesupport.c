@@ -212,20 +212,20 @@ static struct ddsi_serdata *from_sample(const struct ddsi_sertype *type, enum dd
   return data;
 }
 
-/* The key-hash form of a key: big-endian, in member order, without delimiters or member headers. */
-static void hash_key(const struct java_data *d, enum dds_cdr_enc_version version, bool force_md5, struct ddsi_keyhash *out) {
+/* RTPS 2.5, 9.6.4.8: the key hash is taken from the big-endian PLAIN_CDR2 form of the key, in
+   member order and without delimiters or member headers, for samples in any representation.
+   Core 11.1.1 deviates for XCDR1 samples; follow the specification with every core. */
+static void hash_key(const struct java_data *d, bool force_md5, struct ddsi_keyhash *out) {
   const struct java_type *t = as_type(d->base.type);
   memset(out->value, 0, 16);
   dds_istream_t is;
   dds_istream_init_well_formed(&is, d->key_size, d->key, DDSI_RTPS_CDR_ENC_VERSION_2);
   dds_ostreamBE_t os;
-  dds_ostreamBE_init(&os, CDR_ALLOCATOR, 16, version);
+  dds_ostreamBE_init(&os, CDR_ALLOCATOR, 16, DDSI_RTPS_CDR_ENC_VERSION_2);
   dds_stream_extract_keyBE_from_key(&is, &os, DDS_CDR_KEY_SERIALIZATION_KEYHASH, CDR_ALLOCATOR, &t->desc);
   /* Mutable XCDR2 key samples contain member headers, but their canonical
      key-hash form does not. Match the core's maximum-size flag for that form. */
-  const uint32_t fixed_key = version == DDSI_RTPS_CDR_ENC_VERSION_1
-      ? DDS_TOPIC_FIXED_KEY : DDS_TOPIC_FIXED_KEY_XCDR2_KEYHASH;
-  if (force_md5 || !(t->desc.flagset & fixed_key)) digest(os.x.m_buffer, os.x.m_index, out->value);
+  if (force_md5 || !(t->desc.flagset & DDS_TOPIC_FIXED_KEY_XCDR2_KEYHASH)) digest(os.x.m_buffer, os.x.m_index, out->value);
   else if (os.x.m_index <= 16) memcpy(out->value, os.x.m_buffer, os.x.m_index);
   dds_ostreamBE_fini(&os, CDR_ALLOCATOR);
 }
@@ -250,7 +250,7 @@ static struct ddsi_serdata *from_keyhash(const struct ddsi_sertype *type, const 
     struct ddsi_serdata *key = finish_data(d);
     if (!key) continue;
     struct ddsi_keyhash actual;
-    hash_key(as_data(key), DDSI_RTPS_CDR_ENC_VERSION_2, false, &actual);
+    hash_key(as_data(key), false, &actual);
     if (memcmp(actual.value, hash->value, 16) == 0) return key;
     ddsi_serdata_unref(key);
   }
@@ -323,14 +323,8 @@ static size_t print_data(const struct ddsi_sertype *type, const struct ddsi_serd
   return (size_t) snprintf(out, size, "%s: %u CDR bytes", type->type_name, as_data(data)->size);
 }
 static void keyhash(const struct ddsi_serdata *base, struct ddsi_keyhash *out, bool force_md5) {
-  const struct java_data *d = as_data(base);
   if (!base->type->has_key) { memset(out->value, 0, 16); return; }
-  enum dds_cdr_enc_version version = DDSI_RTPS_CDR_ENC_VERSION_2;
-#ifndef CYCLONEDDS_KEYHASH_ALWAYS_XCDR2
-  /* Match the core in use: older ones hash the key in the sample's own representation. */
-  if (d->bytes[1] < 4) version = DDSI_RTPS_CDR_ENC_VERSION_1;
-#endif
-  hash_key(d, version, force_md5, out);
+  hash_key(as_data(base), force_md5, out);
 }
 
 static void type_free(struct ddsi_sertype *base) {
