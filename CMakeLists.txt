@@ -263,7 +263,10 @@ if(BUILD_TESTING)
   endforeach()
   add_test(NAME cdr COMMAND ${Java_JAVA_EXECUTABLE} -ea -cp "${TEST_CP}" org.eclipse.cyclonedds.tests.CdrTest)
   add_test(NAME packed-byte-sequence COMMAND ${Java_JAVA_EXECUTABLE} -ea -cp "${TEST_CP}" org.eclipse.cyclonedds.tests.PackedByteSequenceTest)
-  foreach(provider_test ContentFilter ValueSemantics)
+  add_test(NAME primitive-sequences COMMAND ${Java_JAVA_EXECUTABLE} -ea -cp "${TEST_CP}" org.eclipse.cyclonedds.tests.PrimitiveSequenceTest)
+  add_test(NAME cdr-mutation COMMAND ${Java_JAVA_EXECUTABLE} -ea -cp "${TEST_CP}" org.eclipse.cyclonedds.tests.CdrMutationTest)
+  set_tests_properties(primitive-sequences cdr-mutation PROPERTIES TIMEOUT 60)
+  foreach(provider_test StatusEvent ContentFilter ValueSemantics)
     string(TOLOWER "${provider_test}" provider_name)
     add_test(NAME "omg-${provider_name}" COMMAND ${Java_JAVA_EXECUTABLE} -ea
       "-Dorg.omg.dds.serviceClassName=org.eclipse.cyclonedds.omg.CycloneServiceEnvironment"
@@ -339,7 +342,7 @@ if(BUILD_TESTING)
   set_tests_properties(qos-xml PROPERTIES SKIP_REGULAR_EXPRESSION "XML QoS provider disabled in this core build")
   get_test_property(qos-interop ENVIRONMENT QOS_TEST_ENVIRONMENT)
   set_tests_properties(qos-extensions PROPERTIES ENVIRONMENT "${QOS_TEST_ENVIRONMENT}")
-  foreach(operation_test Operations Listener QosBehavior)
+  foreach(operation_test Operations Listener QosBehavior Entity)
     string(TOLOWER "${operation_test}" operation_name)
     add_test(NAME "omg-${operation_name}" COMMAND ${Java_JAVA_EXECUTABLE} -ea -Xcheck:jni
       "-Dorg.omg.dds.serviceClassName=org.eclipse.cyclonedds.omg.CycloneServiceEnvironment"
@@ -347,6 +350,11 @@ if(BUILD_TESTING)
       -cp "${CMAKE_CURRENT_BINARY_DIR}/omg-api-tests.jar${CP_SEPARATOR}${TEST_CP}" "org.eclipse.cyclonedds.tests.Omg${operation_test}Test")
     set_tests_properties("omg-${operation_name}" PROPERTIES TIMEOUT 40)
   endforeach()
+  add_test(NAME extension-operations COMMAND ${Java_JAVA_EXECUTABLE} -ea -Xcheck:jni
+    "-Dorg.omg.dds.serviceClassName=org.eclipse.cyclonedds.omg.CycloneServiceEnvironment"
+    "-Djava.library.path=$<TARGET_FILE_DIR:cycloneddsjava>" -cp "${TEST_CP}"
+    org.eclipse.cyclonedds.tests.ExtensionOperationsTest)
+  set_tests_properties(extension-operations PROPERTIES TIMEOUT 40)
   add_test(NAME idl-literals COMMAND ${Java_JAVA_EXECUTABLE} -ea -Xcheck:jni
     "-Dorg.omg.dds.serviceClassName=org.eclipse.cyclonedds.omg.CycloneServiceEnvironment"
     "-Djava.library.path=$<TARGET_FILE_DIR:cycloneddsjava>" -cp "${TEST_CP}"
@@ -425,8 +433,8 @@ if(BUILD_TESTING)
   set_tests_properties(bundled-runtime PROPERTIES TIMEOUT 30 DEPENDS installed-consumer
     ENVIRONMENT "LD_LIBRARY_PATH=;DYLD_LIBRARY_PATH=;DYLD_FALLBACK_LIBRARY_PATH=")
   add_test(NAME native-bundle-errors COMMAND "${Java_JAVA_EXECUTABLE}" -ea -cp "${TEST_CP}"
-    org.eclipse.cyclonedds.tests.NativeBundleTest "${UNIVERSAL_RUNTIME_JAR}")
-  set_tests_properties(native-bundle-errors PROPERTIES TIMEOUT 30)
+    org.eclipse.cyclonedds.tests.NativeBundleTest "${UNIVERSAL_RUNTIME_JAR}" "${Java_JAVA_EXECUTABLE}")
+  set_tests_properties(native-bundle-errors PROPERTIES TIMEOUT 60)
 endif()
 
 install(DIRECTORY tests/consumer/ DESTINATION share/org.eclipse.cyclonedds/consumer-example)

@@ -8,15 +8,45 @@
 #
 # SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
 
-foreach(fixture IN ITEMS UnsupportedNaming UnsupportedLabel CoreWcharUnion CoreWideAnnotation CoreRepeatedAnnotation CoreNegativeUnion)
-  file(REMOVE_RECURSE "${OUTPUT}/${fixture}")
-  file(MAKE_DIRECTORY "${OUTPUT}/${fixture}")
-  execute_process(COMMAND "${IDLC}" -l "${BACKEND}" -o "${OUTPUT}/${fixture}" "${INPUT_DIR}/${fixture}.idl"
+# Every schema must fail with its own diagnostic and must not leave generated classes behind.
+function(reject name input expected)
+  file(REMOVE_RECURSE "${OUTPUT}/${name}")
+  file(MAKE_DIRECTORY "${OUTPUT}/${name}")
+  execute_process(COMMAND "${IDLC}" -l "${BACKEND}" ${ARGN} -o "${OUTPUT}/${name}" "${input}"
     RESULT_VARIABLE result ERROR_VARIABLE error)
-  if(result EQUAL 0 OR NOT error MATCHES "naming collision|Case label value must be in range INT32_MIN|unmodified Cyclone DDS core|syntax error|Incompatible reapplication")
-    message(FATAL_ERROR "Missing precise annotation/schema diagnostic: ${fixture}: ${error}")
+  string(FIND "${error}" "${expected}" position)
+  if(result EQUAL 0 OR position EQUAL -1)
+    message(FATAL_ERROR "Expected '${expected}' for ${name}, got ${result}: ${error}")
   endif()
-  if(EXISTS "${OUTPUT}/${fixture}/Collision/MyType.java" OR EXISTS "${OUTPUT}/${fixture}/Unsupported/Changeable.java")
-    message(FATAL_ERROR "Backend left an invalid generated Java class")
+  file(GLOB_RECURSE generated "${OUTPUT}/${name}/*.java")
+  if(generated)
+    message(FATAL_ERROR "Backend left invalid generated Java classes for ${name}: ${generated}")
   endif()
-endforeach()
+endfunction()
+function(reject_text name text expected)
+  file(WRITE "${OUTPUT}/${name}.idl" "${text}\n")
+  reject("${name}" "${OUTPUT}/${name}.idl" "${expected}" ${ARGN})
+endfunction()
+
+reject(UnsupportedNaming "${INPUT_DIR}/UnsupportedNaming.idl" "naming collision between MyType and My_Type")
+reject(UnsupportedLabel "${INPUT_DIR}/UnsupportedLabel.idl" "Case label value must be in range INT32_MIN")
+reject(CoreWcharUnion "${INPUT_DIR}/CoreWcharUnion.idl" "wchar unions are not supported by the unmodified Cyclone DDS core")
+reject(CoreWideAnnotation "${INPUT_DIR}/CoreWideAnnotation.idl" "syntax error")
+reject(CoreRepeatedAnnotation "${INPUT_DIR}/CoreRepeatedAnnotation.idl" "Incompatible reapplication")
+reject(CoreNegativeUnion "${INPUT_DIR}/CoreNegativeUnion.idl" "negative 64-bit union labels are not supported by the unmodified Cyclone DDS core")
+
+set(JAVA_NAMES "@java_mapping(apply_naming_convention=JAVA_NAMING_CONVENTION)")
+reject_text(StringType "@java_mapping(string_type=\"java.lang.Object\") module M { @final struct Text { string value; }; };"
+  "string_type must be java.lang.String")
+reject_text(TransientKey "module M { @final struct Item { @key @non_serialized long id; }; };"
+  "@non_serialized requires a non-key struct member")
+reject_text(Xcdr1Only "module M { @final @data_representation(XCDR1) struct Item { long id; }; };" "XCDR2 representation is required")
+reject_text(ConstantsCollision "@java_mapping(constants_container=\"Numbers\") module M { const long ONE = 1; @final struct Numbers { long x; }; };"
+  "naming collision with constants container Numbers")
+reject_text(GroupCollision "module M { @annotation Tag { long value default 1; }; @final struct TagGroup { long x; }; };"
+  "naming collision with annotation Group container")
+reject_text(BranchCollision "${JAVA_NAMES} module M { @final union Item switch (long) { case 1: long my_value; case 2: long myValue; }; };"
+  "naming collision between union branches")
+reject_text(MemberCollision "${JAVA_NAMES} module M { @final struct Item { long my_value; long myValue; }; };"
+  "naming collision between my_value and myValue")
+reject_text(NoTypeInformation "module M { @final struct Item { long x; }; };" "XTypes type information is required; do not pass -t" -t)
