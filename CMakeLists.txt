@@ -188,7 +188,16 @@ if(BUILD_TESTING)
       set_tests_properties(maven-consumer PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
     endif()
   endif()
-  idljava_generate(TARGET test-types FILES tests/idl/Types.idl tests/idl/Parity.idl tests/idl/Naming.idl tests/idl/Annotations.idl tests/idl/Literals.idl tests/idl/Keylist.idl
+  include(CheckSymbolExists)
+  set(CMAKE_REQUIRED_LIBRARIES CycloneDDS::ddsc)
+  # Defined since the core can use a structure that inherits from another one inside a key.
+  check_symbol_exists(DDS_TOPIC_KEY_NO_ALLOC "dds/ddsc/dds_opcodes.h" CYCLONEDDS_HAS_REVISED_KEYS)
+  unset(CMAKE_REQUIRED_LIBRARIES)
+  set(TEST_KEY_IDL "")
+  if(CYCLONEDDS_HAS_REVISED_KEYS)
+    set(TEST_KEY_IDL tests/idl/NestedKeylist.idl)
+  endif()
+  idljava_generate(TARGET test-types FILES ${TEST_KEY_IDL} tests/idl/Types.idl tests/idl/Parity.idl tests/idl/Naming.idl tests/idl/Annotations.idl tests/idl/Literals.idl tests/idl/Keylist.idl
     tests/upstream/idl/RecursiveExternalUnionCase.idl
     tests/upstream/idl/RecursiveMutualSequence.idl
     tests/upstream/idl/RecursiveOptionalArraySelf.idl

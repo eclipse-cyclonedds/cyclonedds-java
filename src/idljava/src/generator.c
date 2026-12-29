@@ -365,6 +365,11 @@ static bool non_serialized(const idl_node_t *node);
 static bool nested_key(const idl_member_t *m) {
   return m->key.value || idl_is_keyless(idl_parent(&m->node), false);
 }
+/* The same for a member of node, which may be inherited: a keylist on a derived structure leaves the members
+   of its base out of the key. */
+static bool member_in_key(const idl_struct_t *node, const idl_member_t *m) {
+  return nested_key(m) && (m->key.value || idl_is_keyless(node, false));
+}
 /* Core 11.1.1 crashes when it creates a topic with such a key, or adds members to the key that do not belong to it.
    Unions need no check: with such a core only their discriminator is part of the key. */
 static bool derived_key(const idl_struct_t *node, bool nested, size_t depth) {
@@ -413,10 +418,10 @@ static bool optional_in_key(const void *type, bool nested, struct key_types *see
   return false;
 }
 /* Emit leaf copies, so that a holder keeps its other fields. The access path is the same in target and source. */
-static void emit_key_copies(FILE *out, const idl_struct_t *node, const char *access, size_t depth, size_t loops) {
-  if (node->inherit_spec) emit_key_copies(out, node->inherit_spec->base, access, depth, loops);
+static void emit_key_copies(FILE *out, const idl_struct_t *top, const idl_struct_t *node, const char *access, size_t depth, size_t loops) {
+  if (node->inherit_spec) emit_key_copies(out, top, node->inherit_spec->base, access, depth, loops);
   for (const idl_member_t *m = node->members; m; m = (const idl_member_t *) m->node.next) {
-    if (non_serialized(&m->node) || !(depth ? nested_key(m) : m->key.value)) continue;
+    if (non_serialized(&m->node) || !(depth ? member_in_key(top, m) : m->key.value)) continue;
     for (const idl_declarator_t *d = m->declarators; d; d = (const idl_declarator_t *) d->node.next) {
       const char *member = mapped_name(d);
       const struct array_shape array = shape(member_spec(m, d));
@@ -436,7 +441,7 @@ static void emit_key_copies(FILE *out, const idl_struct_t *node, const char *acc
         fprintf(out, "            for (int $%zu = 0; $%zu < %"PRIu32"; $%zu++) {\n", loops + i, loops + i, array.sizes[i], loops + i);
         used += snprintf(nested + used, size - (size_t) used, "[$%zu]", loops + i);
       }
-      if (is_struct) emit_key_copies(out, array.base, nested, depth + 1, loops + array.count);
+      if (is_struct) emit_key_copies(out, array.base, array.base, nested, depth + 1, loops + array.count);
       else {
         fputs("            ", out); emit_codec(out, array.base); fprintf(out, ".copyKeys(target%s, source%s);\n", nested, nested);
       }
@@ -778,10 +783,6 @@ static idl_retcode_t emit_struct(FILE *out, const idl_pstate_t *pstate, const id
   for (size_t i = 0; i < count; i++) if (!validate_annotations(&fields[i].member->node) || !supported(member_spec(fields[i].member, fields[i].decl))) {
     fprintf(stderr, "idljava: unsupported member type\n"); return IDL_RETCODE_UNSUPPORTED;
   }
-  if (!CORE_REVISED_KEYS && derived_key(node, false, 0)) {
-    fprintf(stderr, "idljava: the key of %s contains a structure that inherits from another one, which is not supported by this Cyclone DDS core\n", idl_identifier(node));
-    return IDL_RETCODE_UNSUPPORTED;
-  }
   for (size_t i = 0; i < count; i++)
     if (fields[i].member->value.value && shape(member_spec(fields[i].member, fields[i].decl)).count) {
       fprintf(stderr, "idljava: @default is not supported for the array %s\n", idl_identifier(fields[i].decl)); return IDL_RETCODE_UNSUPPORTED;
@@ -864,11 +865,8 @@ static idl_retcode_t emit_struct(FILE *out, const idl_pstate_t *pstate, const id
     const char *member = mapped_name(d);
     if (non_serialized(&m->node)) continue;
     /* A serialized key contains only the key members. */
-    const bool in_key = nested_key(m);
-    /* A keylist on a derived structure can leave the members of its base out of the key, unless the structure is inside one. */
-    const bool top_outside = in_key && !m->key.value && !idl_is_keyless(node, false);
+    const bool in_key = member_in_key(node, m);
     if (!in_key) fputs("            if (!w.isKey()) {\n", out);
-    else if (top_outside) fputs("            if (!w.isKey() || w.isNested()) {\n", out);
     if (ext == 2) {
       if (m->optional.value) fprintf(out, "            if (value.get_%s() != null) {\n", member);
       fprintf(out, "            int __m%zu = w.beginMember(%"PRIu32", %s);\n", i, d->id.value, m->must_understand.value || m->key.value ? "true" : "false");
@@ -879,7 +877,7 @@ static idl_retcode_t emit_struct(FILE *out, const idl_pstate_t *pstate, const id
     if (ext != 2 && m->optional.value) fprintf(out, ", %"PRIu32", %s)", d->id.value, m->must_understand.value ? "true" : "false");
     fprintf(out, ".write(w, value.get_%s());\n", member);
     if (ext == 2) { fprintf(out, "            w.endMember(__m%zu);\n", i); if (m->optional.value) fputs("            }\n", out); }
-    if (!in_key || top_outside) fputs("            }\n", out);
+    if (!in_key) fputs("            }\n", out);
   }
   fprintf(out, "            w.endType(__end);\n            } finally { w.leave(value); }\n        }\n        public %s read(org.eclipse.cyclonedds.core.cdr.CdrReader r) {\n", name);
   if (ext == 2) fputs("            var __members = r.beginKeyedMutable();\n", out);
@@ -889,14 +887,11 @@ static idl_retcode_t emit_struct(FILE *out, const idl_pstate_t *pstate, const id
     const idl_member_t *m = fields[i].member; const idl_declarator_t *d = fields[i].decl; mapping_context = &m->node;
     if (non_serialized(&m->node)) continue;
     /* A serialized key contains only the key members. */
-    const bool top_outside = nested_key(m) && !m->key.value && !idl_is_keyless(node, false);
-    const bool key = nested_key(m) && !top_outside;
-    const char *condition = top_outside ? "(!r.isKey() || r.isNested())" : "!r.isKey()";
-    char skip[48] = "";
-    if (!key) snprintf(skip, sizeof(skip), "%s && ", condition);
+    const bool key = member_in_key(node, m);
+    const char *skip = key ? "" : "!r.isKey() && ";
     if (ext == 2) fprintf(out, "            if (%sr.beginMember(__members, %"PRIu32")) {\n", skip, d->id.value);
     else if (ext == 1) fprintf(out, "            if (%sr.hasRemaining()) {\n", skip);
-    else if (!key) fprintf(out, "            if (%s) {\n", condition);
+    else if (!key) fputs("            if (!r.isKey()) {\n", out);
     bool last = true;
     for (size_t j = i + 1; j < count; j++) if (!non_serialized(&fields[j].member->node)) { last = false; break; }
     fprintf(out, "            r.prepareValue(%s);\n", last ? "true" : "false");
@@ -916,7 +911,7 @@ static idl_retcode_t emit_struct(FILE *out, const idl_pstate_t *pstate, const id
   }
   fputs(ext == 2 ? "            r.endMutable(__members); return value;\n        }\n" : "            r.endType(__end); return value;\n        }\n", out);
   fprintf(out, "        public void copyKeys(%s target, %s source) {\n", name, name);
-  emit_key_copies(out, node, "", 0, 0);
+  emit_key_copies(out, node, node, "", 0, 0);
   fputs("        }\n    };\n", out);
   char *dds_name = qualified(&node->node, "::", false);
   fprintf(out, "    private static final org.eclipse.cyclonedds.topic.TypeSupport<%s> $TYPE = new org.eclipse.cyclonedds.topic.TypeSupport<>(\"%s\", %s,\n        ", name, dds_name, idl_is_keyless(node, pstate->keylists) ? "false" : "true");
@@ -1374,6 +1369,9 @@ static idl_retcode_t check_topic_keys(const idl_pstate_t *pstate, const idl_node
       free(seen.items);
       if (optional) {
         fprintf(stderr, "idljava: a member that is part of the key of %s (possibly nested inside it) cannot be optional\n", idl_identifier(node));
+        rc = IDL_RETCODE_UNSUPPORTED;
+      } else if (!CORE_REVISED_KEYS && derived_key((const idl_struct_t *) node, false, 0)) {
+        fprintf(stderr, "idljava: the key of %s contains a structure that inherits from another one, which is not supported by this Cyclone DDS core\n", idl_identifier(node));
         rc = IDL_RETCODE_UNSUPPORTED;
       }
     }

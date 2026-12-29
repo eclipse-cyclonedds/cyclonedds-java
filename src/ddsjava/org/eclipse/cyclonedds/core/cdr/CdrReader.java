@@ -66,8 +66,6 @@ public final class CdrReader {
     /** Reads a serialized key: generated codecs read its key fields and leave the others at their default. */
     public static CdrReader ofKey(byte[] bytes) { return new CdrReader(bytes, true); }
     public boolean isKey() { return key; }
-    /** Whether the current type is a member of another one. */
-    public boolean isNested() { return typeDepth > 1; }
     private boolean olderCodec;
     /** Whether a codec read a serialized key without knowing about it, so that the result is unusable. */
     public boolean readByOlderCodec() { return olderCodec; }

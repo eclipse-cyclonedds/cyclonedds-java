@@ -57,8 +57,6 @@ public final class CdrWriter implements AutoCloseable {
     public static CdrWriter ofKey() { CdrWriter writer = new CdrWriter(); writer.key = true; return writer; }
     /** Codecs ask this before writing anything that is not part of the key. */
     public boolean isKey() { return key; }
-    /** Whether the current type is a member of another one. */
-    public boolean isNested() { return typeDepth > 1; }
     /** Whether all codecs honoured key mode, so that the content is a serialized key. Older codecs do not know about it. */
     public boolean wroteKey() { return keyedCodec && !olderCodec; }
 

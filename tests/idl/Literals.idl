@@ -116,3 +116,10 @@ module LITERALS_MAPPED {
   @final union named_choice switch (uint8) { case 200: @min(1) unsigned long first_number; case 3: string class; default: long discriminator; };
   const unsigned long long huge_value = 18446744073709551615;
 };
+// Only the key of a topic type must be usable by the core: Inner is not part of the key of T.
+module nested_derived {
+  @final struct Base { @key long x; };
+  @final struct Derived : Base { long z; };
+  @nested @final struct Inner { @key Derived d; };
+  @final struct T { @key long id; Inner i; };
+};

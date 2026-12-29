@@ -254,6 +254,55 @@ public final class LiteralTest {
             assert writer.getKeyValue(handle).get_y() == 5;
         }
     }
+    /** A structure that is not part of a key can contain a derived structure with every core. */
+    private static void derivedOutsideKey() throws Exception {
+        var env = ServiceEnvironment.createInstance(LiteralTest.class.getClassLoader());
+        try (var participant = DomainParticipantFactory.getInstance(env).createParticipant(116); var publisher = participant.createPublisher();
+             var topic = participant.createTopic("DerivedOutsideKey", nested_derived.T.class); var writer = publisher.createDataWriter(topic)) {
+            var value = new nested_derived.T();
+            var handle = writer.registerInstance(value);
+            writer.write(value, handle);
+            assert writer.lookupInstance(value).equals(handle);
+        }
+    }
+    /** A keylist leaves the members of the base out of the key, also inside another structure. Needs a newer core. */
+    private static void nestedKeylist() throws Exception {
+        Class<?> type;
+        try { type = Class.forName("nested_keylist.T"); }
+        catch (ClassNotFoundException e) { return; }
+        nestedKeylist(type);
+    }
+    private static <T> void nestedKeylist(Class<T> type) throws Exception {
+        var base = Class.forName("nested_keylist.Base"); var derived = Class.forName("nested_keylist.Derived");
+        java.util.function.BiFunction<Integer,Integer,T> make = (x, y) -> {
+            try {
+                Object d = derived.getConstructor(base, int.class).newInstance(base.getConstructor(int.class).newInstance(x), y);
+                return type.getConstructor(derived, int.class).newInstance(d, 0);
+            } catch (ReflectiveOperationException e) { throw new AssertionError(e); }
+        };
+        var env = ServiceEnvironment.createInstance(LiteralTest.class.getClassLoader());
+        try (var participant = DomainParticipantFactory.getInstance(env).createParticipant(116); var publisher = participant.createPublisher();
+             var subscriber = participant.createSubscriber(); var topic = participant.createTopic("NestedKeylist", type);
+             var reader = subscriber.createDataReader(topic); var writer = publisher.createDataWriter(topic)) {
+            var five = writer.registerInstance(make.apply(1, 5));
+            var one = writer.registerInstance(make.apply(1, 1));
+            assert !five.equals(one);
+            assert writer.lookupInstance(make.apply(2, 5)).equals(five);
+            writer.write(make.apply(1, 5), five); writer.write(make.apply(1, 1), one);
+            writer.dispose(InstanceHandle.nilHandle(env), make.apply(1, 5));
+            assert reader.lookupInstance(make.apply(3, 5)).equals(five);
+            int disposed = 0;
+            try (var samples = reader.take()) {
+                while (samples.hasNext()) {
+                    var sample = samples.next();
+                    if (sample.getInstanceState() != org.omg.dds.sub.InstanceState.NOT_ALIVE_DISPOSED) continue;
+                    assert sample.getInstanceHandle().equals(five);
+                    disposed++;
+                }
+            }
+            assert disposed > 0;
+        }
+    }
     /** A type as it was generated before serialized keys existed, around a newly generated one. */
     public static final class Older {
         Extra inner = new Extra(); String text = "";
@@ -286,7 +335,7 @@ public final class LiteralTest {
         }
     }
     public static void main(String[] args) throws Exception {
-        structure(); unions(); constants(); mapped(); keyCopies(); liveKeys(); keyOperations(); arrayBounds(); unionKeys(); derivedKeylist(); olderCodecs();
+        structure(); unions(); constants(); mapped(); keyCopies(); liveKeys(); keyOperations(); arrayBounds(); unionKeys(); derivedKeylist(); derivedOutsideKey(); nestedKeylist(); olderCodecs();
         System.out.println("IDL literals: defaults, ranges, union labels, constants and key copies passed");
     }
 }
