@@ -76,5 +76,6 @@ module shadow {
   @final union Pick switch (Color) { case RED: Leaf leaf; case GREEN: @max(9) long number; };
   @appendable union Tagged switch (@key long) { case 1: Leaf leaf; };
   @mutable struct Base { @key Leaf base_key; };
+  @mutable struct Sub : Base { long shadow; };
   @mutable struct Holder : Base { Color color; Pick pick; @optional Leaf next; Leaf pair[2]; sequence<Tagged> tagged; };
 };
