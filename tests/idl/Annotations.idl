@@ -45,6 +45,9 @@ module Recovery {
 };
 module Marked {
   @annotation PackageLabel { string value default "package"; };
+  // A typedef next to a constant or an annotation declaration has no Java name of its own.
+  typedef long Number;
+  const Number LIMIT = 3;
   @PackageLabel("marked") module Nested {
     @PackageLabel("type") @final struct Local {
       long before;
