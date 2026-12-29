@@ -1372,6 +1372,11 @@ static idl_retcode_t check_constants(const struct declarations *list) {
     if (!idl_is_const(n)) continue;
     const char *container = constants_container(n);
     mapping_context = n;
+    /* The generated code names types of the java and org packages. */
+    if (strcmp(container, "java") == 0 || strcmp(container, "org") == 0) {
+      fprintf(stderr, "idljava: constants_container must not be %s\n", container);
+      return IDL_RETCODE_SEMANTIC_ERROR;
+    }
     if (names_package(((const idl_const_t *) n)->type_spec, container)) {
       fprintf(stderr, "idljava: naming collision of constants container %s with a package that %s uses\n",
           container, idl_identifier(n));
@@ -1389,6 +1394,138 @@ static idl_retcode_t check_constants(const struct declarations *list) {
     }
   }
   return IDL_RETCODE_OK;
+}
+/* A class in a package cannot refer to a declaration outside all modules, which is in the unnamed package. It also
+   cannot refer to a package whose name a class beside it has. */
+struct reference_check { const idl_node_t *from; const char **hiding; size_t hiding_count; };
+static const idl_node_t *outermost(const idl_node_t *node) {
+  while (node->parent) node = node->parent;
+  return node;
+}
+static bool bad_reference(const struct reference_check *check, const idl_node_t *target) {
+  if (idl_is_module(outermost(check->from)) && !idl_is_module(outermost(target))) {
+    fprintf(stderr, "idljava: %s uses %s, which is outside any module and so cannot be used from a Java package\n",
+        idl_identifier(check->from), idl_identifier(target));
+    return true;
+  }
+  if (!check->hiding_count) return false;
+  char *name = qualified(target, ".", true);
+  if (!name) { allocation_failed = true; return true; }
+  const size_t length = strcspn(name, ".");
+  bool hidden = false;
+  for (size_t i = 0; i < check->hiding_count && !hidden && name[length]; i++) {
+    hidden = strlen(check->hiding[i]) == length && strncmp(check->hiding[i], name, length) == 0;
+    if (hidden) fprintf(stderr, "idljava: naming collision of %s with a package that %s uses\n",
+        check->hiding[i], idl_identifier(check->from));
+  }
+  free(name); return hidden;
+}
+static bool bad_type(const struct reference_check *check, const void *spec) {
+  const void *type = shape(spec).base;
+  while (idl_is_sequence(type)) type = shape(((const idl_sequence_t *) type)->type_spec).base;
+  if (!idl_is_struct(type) && !idl_is_union(type) && !idl_is_enum(type) && !idl_is_bitmask(type)) return false;
+  return bad_reference(check, type);
+}
+static bool bad_annotations(const struct reference_check *check, const idl_node_t *node) {
+  for (const idl_annotation_appl_t *a = node->annotations; a; a = (const idl_annotation_appl_t *) a->node.next) {
+    if (a->annotation->callback || strcmp(idl_identifier(a->annotation), "java_mapping") == 0) continue;
+    if (bad_reference(check, &a->annotation->node)) return true;
+    for (const idl_annotation_appl_param_t *p = a->parameters; p; p = (const idl_annotation_appl_param_t *) p->node.next)
+      if (idl_is_enum(resolved(p->member->type_spec)) && bad_type(check, p->member->type_spec)) return true;
+  }
+  return false;
+}
+static bool bad_enum(const struct reference_check *check, const idl_enum_t *node) {
+  if (bad_annotations(check, &node->node)) return true;
+  for (const idl_enumerator_t *e = node->enumerators; e; e = (const idl_enumerator_t *) e->node.next)
+    if (bad_annotations(check, &e->node)) return true;
+  return false;
+}
+/* A class has its own members. Its codec covers the inherited ones too, except those that are not serialized. */
+static bool bad_struct(const struct reference_check *check, const idl_struct_t *node) {
+  if (bad_annotations(check, &node->node)) return true;
+  if (node->inherit_spec && bad_type(check, node->inherit_spec->base)) return true;
+  for (const idl_member_t *m = node->members; m; m = idl_next(m))
+    if (bad_annotations(check, &m->node) || bad_type(check, m->type_spec)) return true;
+  for (const idl_struct_t *s = node; s->inherit_spec;) {
+    s = (const idl_struct_t *) resolved(s->inherit_spec->base);
+    for (const idl_member_t *m = s->members; m; m = idl_next(m))
+      if (!non_serialized(&m->node) && bad_type(check, m->type_spec)) return true;
+  }
+  return false;
+}
+/* Whether the class of a declaration, or the package of a module, has a reference that does not compile. This
+   follows what is written: a bit mask has no annotations, and in an annotation it is a number. */
+static bool bad_references(const struct reference_check *check) {
+  const idl_node_t *node = check->from;
+  if (idl_is_module(node)) return bad_annotations(check, node);
+  if (idl_is_const(node)) return bad_type(check, ((const idl_const_t *) node)->type_spec);
+  if (idl_is_struct(node)) return bad_struct(check, (const idl_struct_t *) node);
+  if (idl_is_enum(node)) return bad_enum(check, (const idl_enum_t *) node);
+  if (idl_is_union(node)) {
+    const idl_union_t *u = (const idl_union_t *) node;
+    if (bad_annotations(check, node) || bad_type(check, u->switch_type_spec->type_spec)) return true;
+    for (const idl_case_t *c = u->cases; c; c = (const idl_case_t *) c->node.next)
+      if (bad_annotations(check, &c->node) || bad_type(check, c->type_spec)) return true;
+  } else if (idl_mask(node) & IDL_ANNOTATION) {
+    for (const idl_node_t *def = ((const idl_annotation_t *) node)->definitions; def; def = def->next) {
+      if (idl_is_enum(def) && bad_enum(check, (const idl_enum_t *) def)) return true;
+      if (idl_is_const(def) && bad_type(check, ((const idl_const_t *) def)->type_spec)) return true;
+      if (!idl_is_annotation_member(def)) continue;
+      const void *spec = ((const idl_annotation_member_t *) def)->type_spec;
+      if (!idl_is_bitmask(resolved(spec)) && bad_type(check, spec)) return true;
+    }
+  }
+  return false;
+}
+static idl_retcode_t check_references(const idl_pstate_t *pstate, const struct declarations *list) {
+  /* Only a class with the name of a top-level package can hide one. There are rarely any. */
+  const char **roots = malloc((list->count ? 2 * list->count : 1) * sizeof(*roots));
+  const char **names = malloc((list->count ? 2 * list->count : 1) * sizeof(*names));
+  const idl_node_t **classes = malloc((list->count ? 2 * list->count : 1) * sizeof(*classes));
+  const char **hiding = malloc((list->count ? 2 * list->count : 1) * sizeof(*hiding));
+  idl_retcode_t rc = roots && names && classes && hiding ? IDL_RETCODE_OK : IDL_RETCODE_NO_MEMORY;
+  size_t root_count = 0, class_count = 0;
+  for (size_t i = 0; rc == IDL_RETCODE_OK && i < list->count; i++) {
+    const idl_node_t *node = list->items[i];
+    mapping_context = node;
+    if (!idl_is_module(node) || node->parent) continue;
+    /* Once for all blocks of a module: the arrays below have room for two names per declaration. */
+    const char *name = mapped_name(node);
+    size_t j = 0;
+    while (j < root_count && strcmp(roots[j], name) != 0) j++;
+    if (j == root_count) roots[root_count++] = name;
+  }
+  for (size_t i = 0; rc == IDL_RETCODE_OK && i < list->count; i++) {
+    const idl_node_t *node = list->items[i];
+    if (idl_is_module(node) || idl_is_typedef(node) || idl_is_forward(node)) continue;
+    mapping_context = node;
+    const char *name = idl_is_const(node) ? constants_container(node) : mapped_name(node);
+    /* An annotation has a Group class as well. */
+    for (size_t j = 0; j < root_count; j++)
+      if (strcmp(name, roots[j]) == 0 || group_of(roots[j], node, name)) { names[class_count] = roots[j]; classes[class_count++] = node; }
+  }
+  for (size_t i = 0; rc == IDL_RETCODE_OK && i < list->count; i++) {
+    const idl_node_t *node = list->items[i];
+    if (idl_is_typedef(node) || idl_is_forward(node) || (idl_is_module(node) && !annotated_module(node))) continue;
+    if ((idl_mask(node) & IDL_ANNOTATION) && strcmp(idl_identifier(node), "java_mapping") == 0) continue;
+    mapping_context = node;
+    /* The package of a module is inside it, other declarations are beside their classes. */
+    struct reference_check check = {node, hiding, 0};
+    for (size_t j = 0; j < class_count; j++)
+      if (idl_is_module(node) ? classes[j]->parent && same_package(classes[j]->parent, node)
+          : same_package(classes[j]->parent, node->parent)) hiding[check.hiding_count++] = names[j];
+    if (bad_references(&check)) rc = IDL_RETCODE_SEMANTIC_ERROR;
+    /* The key copies name codecs of types deep inside the members. */
+    if (rc == IDL_RETCODE_OK && idl_is_struct(node)) for (size_t j = 0; j < check.hiding_count; j++) {
+      const idl_node_t *nodes[128] = {node};
+      if (!key_names_package(pstate, (const idl_struct_t *) node, (const idl_struct_t *) node, nodes, 1, hiding[j])) continue;
+      fprintf(stderr, "idljava: naming collision of %s with a package that %s uses\n", hiding[j], idl_identifier(node));
+      rc = IDL_RETCODE_SEMANTIC_ERROR; break;
+    }
+  }
+  free(hiding); free(classes); free(names); free(roots);
+  return rc;
 }
 static idl_retcode_t emit_constants(const idl_pstate_t *pstate, const idlc_generator_config_t *config, const struct declarations *list) {
   /* Check all of them first: the first constant of a class writes the ones that follow as well. */
@@ -1573,6 +1710,7 @@ idl_retcode_t generate(const idl_pstate_t *pstate, const idlc_generator_config_t
     if (!validate_annotations(list.items[i])) rc = IDL_RETCODE_UNSUPPORTED;
   }
   if (rc == IDL_RETCODE_OK) rc = check_constants(&list);
+  if (rc == IDL_RETCODE_OK) rc = check_references(pstate, &list);
   if (rc == IDL_RETCODE_OK) rc = emit_constants(pstate, config, &list);
   if (rc == IDL_RETCODE_OK) rc = emit_packages(pstate, config, &list);
   free(list.items);

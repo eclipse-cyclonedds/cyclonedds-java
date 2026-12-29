@@ -51,6 +51,18 @@ reject_text(BlockPackageCollision "module m { module MyType { struct S { long a;
   "naming collision between MyType and my_type")
 reject_text(ContainerTakesGroup "module M { @annotation Tag { long value default 1; }; }; @java_mapping(constants_container=\"TagGroup\") module M { const long ONE = 1; };"
   "naming collision with constants container TagGroup")
+reject_text(RootType "enum Color { RED }; module m { @final struct S { Color c; }; };"
+  "S uses Color, which is outside any module")
+reject_text(RootAnnotation "@annotation Tag { long v default 1; }; module n { @final @Tag(v=2) struct S { long x; }; };"
+  "S uses Tag, which is outside any module")
+reject_text(ClassHidesPackage "module p { enum E { A }; }; module m { @final struct p { long x; }; @final struct S { ::p::E e; }; };"
+  "naming collision of p with a package that S uses")
+reject_text(ContainerJava "@java_mapping(constants_container=\"java\") module M { const string S = \"a\"; };"
+  "constants_container must not be java")
+reject_text(RootInAnnotation "enum Color { RED }; module m { @annotation Tag { const ::Color C = ::RED; }; };"
+  "Tag uses Color, which is outside any module")
+reject_text(GroupHidesPackage "module TagGroup { enum E { A }; }; module m { @annotation Tag { long v default 1; }; @final struct S { ::TagGroup::E e; }; };"
+  "naming collision of TagGroup with a package that S uses")
 reject_text(ContainerHidesPackage "module k { enum E { A, B }; }; @java_mapping(constants_container=\"k\") module m { const ::k::E c = ::k::B; };"
   "naming collision of constants container k with a package that c uses")
 reject_text(EnumeratorHidesPackage "module tags { enum Mood { CALM }; }; module x { @annotation Tag { ::tags::Mood mood; }; enum E { @Tag(mood=::tags::CALM) tags }; };"
