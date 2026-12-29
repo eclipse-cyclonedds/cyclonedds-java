@@ -116,3 +116,10 @@ module MemberUnion {
     default: @java_mapping(string_type="java.lang.StringBuffer") string text;
   };
 };
+
+// A constant only hides a package where its name is used as a value, so that these compile.
+module Hiding {
+  bitmask Flags { FIRST };
+  enum Level { LOW, HIGH };
+  @annotation Tag { const long Hiding = 1; Flags flags default 1; Level level_name; };
+};
