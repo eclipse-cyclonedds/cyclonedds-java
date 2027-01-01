@@ -78,6 +78,16 @@ public final class BroaderTest {
         version = args.length > 1 ? Integer.parseInt(args[1]) : 2;
         var namedParent = new Naming.Derived(new Naming.Base(3), 4);
         assert roundtrip(Naming.Derived.$codec$Derived(), namedParent).equals(namedParent);
+        // Java serialization depends on the field names, so only fields that have to are renamed.
+        assert keeper.Holder.class.getDeclaredField("kept").getType() == int.class;
+        for (var type : new Class<?>[]{descendant.Leaf.class, descendant.Direct.class}) assert type.getDeclaredField("ancestor").getType() == int.class;
+        assert silent.Skipped.class.getDeclaredField("quiet").getType() == int.class;
+        // NestedKeylist.idl is only generated for cores that revised the rules for keys.
+        boolean revisedKeys = BroaderTest.class.getClassLoader().getResource("nested_keylist/T.class") != null;
+        assert silent.Outer.class.getDeclaredField(revisedKeys ? "quiet" : "$f_quiet").getType() == int.class;
+        for (var type : new Class<?>[]{nesting.Outer.class, nesting.Several.class, nesting.Inherited.class})
+            assert type.getDeclaredField("$f_nested").getType() == int.class;
+        assert apart.Constants.color == hidden.Color.GREEN;
         var namespaceNames = new Naming._java("org", "java", 2, 3, 4, 5, 6, 7);
         assert namespaceNames.get__org().equals("org") && namespaceNames.get_text().equals("java");
         assert roundtrip(Naming.RuntimePrefixes.codec(), new Naming.RuntimePrefixes("java", "org", 9)).get__java().equals("java");

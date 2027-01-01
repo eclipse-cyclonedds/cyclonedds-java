@@ -43,6 +43,30 @@ reject_text(TransientKey "module M { @final struct Item { @key @non_serialized l
 reject_text(Xcdr1Only "module M { @final @data_representation(XCDR1) struct Item { long id; }; };" "XCDR2 representation is required")
 reject_text(ConstantsCollision "@java_mapping(constants_container=\"Numbers\") module M { const long ONE = 1; @final struct Numbers { long x; }; };"
   "naming collision with constants container Numbers")
+reject_text(BlockCollision "${JAVA_NAMES} module M { @final struct my_type { long a; }; }; ${JAVA_NAMES} module M { @final struct MyType { double b; }; };"
+  "naming collision between my_type and MyType")
+reject_text(BlockGroupCollision "module M { @annotation Tag { long value default 1; }; }; module M { @final struct TagGroup { long x; }; };"
+  "naming collision between Tag and TagGroup")
+reject_text(BlockPackageCollision "module m { module MyType { struct S { long a; }; }; }; ${JAVA_NAMES} module m { struct my_type { long a; }; };"
+  "naming collision between MyType and my_type")
+reject_text(ContainerTakesGroup "module M { @annotation Tag { long value default 1; }; }; @java_mapping(constants_container=\"TagGroup\") module M { const long ONE = 1; };"
+  "naming collision with constants container TagGroup")
+reject_text(RootType "enum Color { RED }; module m { @final struct S { Color c; }; };"
+  "S uses Color, which is outside any module")
+reject_text(RootAnnotation "@annotation Tag { long v default 1; }; module n { @final @Tag(v=2) struct S { long x; }; };"
+  "S uses Tag, which is outside any module")
+reject_text(ClassHidesPackage "module p { enum E { A }; }; module m { @final struct p { long x; }; @final struct S { ::p::E e; }; };"
+  "naming collision of p with a package that S uses")
+reject_text(ContainerJava "@java_mapping(constants_container=\"java\") module M { const string S = \"a\"; };"
+  "constants_container must not be java")
+reject_text(RootInAnnotation "enum Color { RED }; module m { @annotation Tag { const ::Color C = ::RED; }; };"
+  "Tag uses Color, which is outside any module")
+reject_text(GroupHidesPackage "module TagGroup { enum E { A }; }; module m { @annotation Tag { long v default 1; }; @final struct S { ::TagGroup::E e; }; };"
+  "naming collision of TagGroup with a package that S uses")
+reject_text(ContainerHidesPackage "module k { enum E { A, B }; }; @java_mapping(constants_container=\"k\") module m { const ::k::E c = ::k::B; };"
+  "naming collision of constants container k with a package that c uses")
+reject_text(EnumeratorHidesPackage "module tags { enum Mood { CALM }; }; module x { @annotation Tag { ::tags::Mood mood; }; enum E { @Tag(mood=::tags::CALM) tags }; };"
+  "naming collision of tags in enum E with a package that its annotations use")
 reject_text(GroupCollision "module M { @annotation Tag { long value default 1; }; @final struct TagGroup { long x; }; };"
   "naming collision with annotation Group container")
 reject_text(BranchCollision "${JAVA_NAMES} module M { @final union Item switch (long) { case 1: long my_value; case 2: long myValue; }; };"

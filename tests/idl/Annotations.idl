@@ -123,3 +123,11 @@ module Hiding {
   enum Level { LOW, HIGH };
   @annotation Tag { const long Hiding = 1; Flags flags default 1; Level level_name; };
 };
+// The blocks of a module share their package and its annotations.
+module Twice {
+  @annotation Label { string value; };
+  @Label("one") module Nested { @final struct First { long a; }; };
+};
+module Twice {
+  @Label("two") module Nested { @final struct Second { long a; }; };
+};

@@ -20,3 +20,143 @@ module QosEvolution {
   @appendable struct Original { @id(0) long value; };
   @appendable struct Extended { @id(0) long value; @id(1) long extra; };
 };
+
+// The generated code must compile for modules named like its own variables, and for a member named like its module.
+module d {
+  enum Color { RED, GREEN };
+  @final struct Leaf { @key long id; @range(min=0, max=9) long number; };
+  @final union Pick switch (Color) { case RED: Leaf leaf; case GREEN: @max(9) long number; };
+  @appendable union Tagged switch (@key long) { case 1: Leaf leaf; };
+  @mutable struct Base { @key Leaf base_key; };
+  @mutable struct Holder : Base { Color color; Pick pick; @optional Leaf next; Leaf pair[2]; sequence<Tagged> tagged; };
+};
+module r {
+  enum Color { RED, GREEN };
+  @final struct Leaf { @key long id; @range(min=0, max=9) long number; };
+  @final union Pick switch (Color) { case RED: Leaf leaf; case GREEN: @max(9) long number; };
+  @appendable union Tagged switch (@key long) { case 1: Leaf leaf; };
+  @mutable struct Base { @key Leaf base_key; };
+  @mutable struct Holder : Base { Color color; Pick pick; @optional Leaf next; Leaf pair[2]; sequence<Tagged> tagged; };
+};
+module w {
+  enum Color { RED, GREEN };
+  @final struct Leaf { @key long id; @range(min=0, max=9) long number; };
+  @final union Pick switch (Color) { case RED: Leaf leaf; case GREEN: @max(9) long number; };
+  @appendable union Tagged switch (@key long) { case 1: Leaf leaf; };
+  @mutable struct Base { @key Leaf base_key; };
+  @mutable struct Holder : Base { Color color; Pick pick; @optional Leaf next; Leaf pair[2]; sequence<Tagged> tagged; };
+};
+module value {
+  enum Color { RED, GREEN };
+  @final struct Leaf { @key long id; @range(min=0, max=9) long number; };
+  @final union Pick switch (Color) { case RED: Leaf leaf; case GREEN: @max(9) long number; };
+  @appendable union Tagged switch (@key long) { case 1: Leaf leaf; };
+  @mutable struct Base { @key Leaf base_key; };
+  @mutable struct Holder : Base { Color color; Pick pick; @optional Leaf next; Leaf pair[2]; sequence<Tagged> tagged; };
+};
+module target {
+  enum Color { RED, GREEN };
+  @final struct Leaf { @key long id; @range(min=0, max=9) long number; };
+  @final union Pick switch (Color) { case RED: Leaf leaf; case GREEN: @max(9) long number; };
+  @appendable union Tagged switch (@key long) { case 1: Leaf leaf; };
+  @mutable struct Base { @key Leaf base_key; };
+  @mutable struct Holder : Base { Color color; Pick pick; @optional Leaf next; Leaf pair[2]; sequence<Tagged> tagged; };
+};
+module source {
+  enum Color { RED, GREEN };
+  @final struct Leaf { @key long id; @range(min=0, max=9) long number; };
+  @final union Pick switch (Color) { case RED: Leaf leaf; case GREEN: @max(9) long number; };
+  @appendable union Tagged switch (@key long) { case 1: Leaf leaf; };
+  @mutable struct Base { @key Leaf base_key; };
+  @mutable struct Holder : Base { Color color; Pick pick; @optional Leaf next; Leaf pair[2]; sequence<Tagged> tagged; };
+};
+module shadow {
+  enum Color { RED, GREEN };
+  @final struct Leaf { @key long id; @range(min=0, max=9) long shadow; };
+  @final union Pick switch (Color) { case RED: Leaf leaf; case GREEN: @max(9) long number; };
+  @appendable union Tagged switch (@key long) { case 1: Leaf leaf; };
+  @mutable struct Base { @key Leaf base_key; };
+  @mutable struct Sub : Base { long shadow; };
+  @mutable struct Holder : Base { Color color; Pick pick; @optional Leaf next; Leaf pair[2]; sequence<Tagged> tagged; };
+};
+
+// A constant named like a module hides its package from the other constants of the class.
+module hidden { enum Color { RED, GREEN }; };
+module concealing { const long hidden = 1; const ::hidden::Color color = ::hidden::GREEN; };
+// Annotations refer to the module of their enum values. A base is only named as a type, which a field does not hide.
+module ancestor { @appendable struct Root { long a; }; enum Mood { CALM, ANGRY }; };
+module descendant {
+  @appendable struct Branch : ::ancestor::Root { long b; };
+  @appendable struct Leaf : Branch { long ancestor; };
+  @appendable struct Direct : ::ancestor::Root { long ancestor; };
+  @annotation Tag { ::ancestor::Mood mood; };
+  @final struct Tagged { @Tag(::ancestor::CALM) long ancestor; };
+};
+// A field that is named like a module keeps its name if its class does not refer to that module.
+module kept { @final struct Item { long a; }; };
+module keeper { @final struct Holder { long kept; }; };
+// The key copies of Outer name a union that none of its members has as type.
+module nested { @final union Pick switch (@key long) { case 1: long x; }; };
+module nesting {
+  @final struct Inner { @key ::nested::Pick pick; };
+  @final struct Outer { @key Inner inner; long nested; };
+  // The same for arrays and for a key of the base.
+  @final struct Several { @key Inner inner[2]; long nested; };
+  @final struct Base { @key Inner inner; };
+  @final struct Inherited : Base { long nested; };
+};
+// Fields named like modules must not collide with the static fields of the generator.
+module CODEC { enum Kind { ONE }; };
+module TYPE { enum Kind { ONE }; };
+module statics { @final struct Both { ::CODEC::Kind CODEC; ::TYPE::Kind TYPE; }; };
+// A constant hides a package also from the constants of another block of its module.
+module apart { const long hidden = 1; };
+module apart { const ::hidden::Color color = ::hidden::GREEN; };
+// These classes do not use the name of the module, so that their members keep it. Only with core 11.1.1, where the key
+// of every union is its discriminator, the key copies of Outer name the union.
+module quiet { union Pick switch (long) { case 1: long x; }; struct Item { long a; }; enum Kind { ONE }; };
+module silent {
+  struct Inner { @key ::quiet::Pick pick; };
+  struct Outer { @key Inner inner; long quiet; };
+  struct Skipped { @non_serialized ::quiet::Item item; long quiet; };
+  struct Base { ::quiet::Kind kind; };
+};
+
+// A module that writes nothing has no package, so its name stays free for a class.
+module empty_package { module MyType { typedef long T; }; module Holder { typedef long T; }; };
+@java_mapping(constants_container="Holder")
+module empty_package { const long ONE = 1; };
+@java_mapping(apply_naming_convention=JAVA_NAMING_CONVENTION)
+module empty_package { @final struct my_type { long a; }; };
+
+// A class with the name of a module is only a problem beside a class that refers to that module.
+module unused { enum Value { ONE }; };
+module beside { @final struct unused { long x; }; @final struct Other { long y; }; };
+
+// Nothing of these is written, so they may be outside all modules or behind a class with their name.
+bitmask RootFlags { ROOT };
+@annotation RootNote { long v default 1; };
+module written { @annotation Mask { ::RootFlags flags; }; @RootNote bitmask Bits { @RootNote BIT }; };
+module notes { @final struct Extra { long v; }; };
+module inherited { @mutable struct Base { long x; @non_serialized ::notes::Extra extra; }; };
+module derived { @mutable struct notes { long y; }; @mutable struct D : ::inherited::Base { long z; }; };
+
+// A module in many blocks is still one package name.
+module blocks { const long C0 = 1; };
+module blocks { const long C1 = 1; };
+module blocks { const long C2 = 1; };
+module blocks { const long C3 = 1; };
+module blocks { const long C4 = 1; };
+module blocks { const long C5 = 1; };
+module blocks { const long C6 = 1; };
+module blocks { const long C7 = 1; };
+module blocks { const long C8 = 1; };
+module holder0 { @final struct blocks { long x; }; };
+module holder1 { @final struct blocks { long x; }; };
+module holder2 { @final struct blocks { long x; }; };
+module holder3 { @final struct blocks { long x; }; };
+module holder4 { @final struct blocks { long x; }; };
+module holder5 { @final struct blocks { long x; }; };
+module holder6 { @final struct blocks { long x; }; };
+module holder7 { @final struct blocks { long x; }; };
+module holder8 { @final struct blocks { long x; }; };

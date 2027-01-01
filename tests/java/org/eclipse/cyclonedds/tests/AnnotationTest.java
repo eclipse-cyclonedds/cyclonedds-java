@@ -104,6 +104,7 @@ public final class AnnotationTest {
         assert java.lang.reflect.Modifier.isTransient(Marked.Nested.Local.class.getDeclaredField("cache").getModifiers());
         assert Marked.Nested.Local.class.getPackage().getAnnotation(Marked.PackageLabel.class).value().equals("marked");
         annotationValues();
+        assert Twice.Nested.Second.class.getPackage().getAnnotationsByType(Twice.Label.class).length == 2;
         // Use the exact reader metadata with an independent unbounded writer codec.
         // This proves the generic native validation layer preserves recoverable data.
         var generated = Recovery.Text.typeSupport();

@@ -54,3 +54,9 @@ reject(TypedefDefault M/Tag "module M { typedef string Text; @annotation Tag { T
 reject(TypedefValue M/Item "module M { typedef long Number; @annotation Tag { Number value; }; @final struct Item { @Tag(5) long x; }; };" "loses the value of value|Assertion")
 reject(NumberDefault M/Item "module M { typedef long Number; @final struct Item { @default(5) Number x; }; };" "loses the value of x")
 reject(TextDefault M/Item "module M { typedef string Text; @final struct Item { @default(\"text\") Text x; }; };" "loses the value of x")
+
+# The declarations of all blocks of a module count, and no class is written for a rejected schema.
+set(CLASH "naming collision with constants container Numbers")
+reject(ContainerType M/Numbers "module M { @java_mapping(constants_container=\"Numbers\") const long ONE = 1; }; module M { @final struct Numbers { long x; }; };" "${CLASH}")
+reject(ContainerModule M/Numbers "module M { @java_mapping(constants_container=\"Numbers\") const long ONE = 1; }; module M { module Numbers { @final struct S { long x; }; }; };" "${CLASH}")
+reject(ConstantsBeforeError M/Constants "@java_mapping(string_type=\"java.lang.Object\") module M { const string S = \"a\"; };" "string_type")
