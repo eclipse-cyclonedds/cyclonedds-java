@@ -161,8 +161,8 @@ marking unrelated samples as read.
    Message holder = new Message(0, "keep this non-key field");
    writer.getKeyValue(holder, instance); // Updates key fields, preserves other values.
 
-Readers expose the holder overload of ``getKeyValue``. Both use the native
-instance table and CDR descriptor, including composite/nested keys, appendable
+Readers expose the holder overload of ``getKeyValue``. Both read the key from
+the native instance table and decode it in Java, including composite/nested keys, appendable
 structures, keyed union discriminators and keys after non-key fields. Generated
 key-copy methods preserve non-key holder values; regenerate types built with an
 older backend before using this operation. They do not retain an application-side sample cache. Nil or

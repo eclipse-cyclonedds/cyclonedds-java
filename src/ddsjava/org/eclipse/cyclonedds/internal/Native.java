@@ -50,7 +50,7 @@ public final class Native {
     public static native DiscoveryData[] builtinRead(int reader, int kind, int maximum, int operation, int mask, long instance, boolean next);
     public static native DiscoveryData builtinKey(int reader, int kind, long instance);
     public static native long builtinLookup(int reader, int[] key);
-    public static native long instanceOperation(int writer, byte[] cdr, boolean register);
+    public static native long instanceOperation(int writer, byte[] cdr, boolean keyOnly, boolean register);
     public static native void dispose(int writer, long instance, boolean unregister, long timestamp);
     public static native void waitForAcks(int entity, long timeoutNanos);
     public static native void delete(int entity);
@@ -67,7 +67,7 @@ public final class Native {
     public static native WireSample[] read(int reader, int maxSamples);
     public static native WireSample[] select(int reader, int maxSamples, boolean take, int stateMask, long instance);
     public static native WireSample[] selectNext(int reader, int maxSamples, boolean take, int stateMask, long instance);
-    public static native byte[] keyValue(int entity, long instance, byte[] holder);
+    public static native byte[] keyValue(int entity, long instance);
     public static native long[] status(int entity, int kind);
     public static native long listenerCreate(Object receiver);
     public static native void listenerSet(int entity, long context, int mask);

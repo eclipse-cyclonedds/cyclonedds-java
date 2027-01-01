@@ -27,6 +27,8 @@ public final class CdrWriter implements AutoCloseable {
     private int origin = 4;
     private final java.util.ArrayDeque<Integer> origins = new java.util.ArrayDeque<>();
     private int typeDepth;
+    private boolean key;
+    private boolean keyedCodec, olderCodec;
     private final java.util.IdentityHashMap<Object, Boolean> activeValues = new java.util.IdentityHashMap<>();
     public void enter(Object value) {
         Objects.requireNonNull(value, "Required IDL value");
@@ -51,6 +53,12 @@ public final class CdrWriter implements AutoCloseable {
         if (order == ByteOrder.LITTLE_ENDIAN) buffer.put(1, (byte)(buffer.get(1) + 1));
     }
     public boolean isXcdr2() { return version == 2; }
+    /** Writes a serialized key: generated codecs write its key fields only, the counterpart of {@link CdrReader#ofKey}. */
+    public static CdrWriter ofKey() { CdrWriter writer = new CdrWriter(); writer.key = true; return writer; }
+    /** Codecs ask this before writing anything that is not part of the key. */
+    public boolean isKey() { return key; }
+    /** Whether all codecs honoured key mode, so that the content is a serialized key. Older codecs do not know about it. */
+    public boolean wroteKey() { return keyedCodec && !olderCodec; }
 
     private void requireOpen() { if (buffer == null) throw new IllegalStateException("CDR writer is closed"); }
     @Override public void close() {
@@ -162,7 +170,10 @@ public final class CdrWriter implements AutoCloseable {
     public int beginDelimited() { writeInt(0); return buffer.position(); }
     public int beginType(boolean appendable) { return beginType(appendable ? 1 : 0); }
     /** 0 = final, 1 = appendable, 2 = mutable. */
-    public int beginType(int extensibility) {
+    public int beginType(int extensibility) { olderCodec |= key; return begin(extensibility); }
+    /** {@link #beginType(int)} of a codec that asks {@link #isKey}. */
+    public int beginKeyedType(int extensibility) { keyedCodec |= key; return begin(extensibility); }
+    private int begin(int extensibility) {
         requireOpen();
         if (extensibility < 0 || extensibility > 2) throw new IllegalArgumentException("Invalid extensibility");
         if (typeDepth >= 128) throw new IllegalArgumentException("IDL nesting exceeds 128 types");
