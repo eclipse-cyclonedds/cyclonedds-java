@@ -154,6 +154,7 @@ final class Entities {
         State topic;
         State builtinSubscriber;
         boolean borrowed;
+        boolean topicDiscoveryDisabled;
         int builtinKind;
         final Map<Long, int[]> builtinKeys = new HashMap<>();
         MutableFilter contentFilter;
@@ -507,7 +508,7 @@ final class Entities {
                     int nativeReader;
                     try { nativeReader = Native.builtinReader(sub.handle, i); }
                     catch (org.eclipse.cyclonedds.core.DdsException error) {
-                        if (i == 2 && error.code() == -2) continue;
+                        if (i == 2 && error.code() == -2) { sub.topicDiscoveryDisabled = true; continue; }
                         throw error;
                     }
                     var support = new CycloneTypeSupport<>(env, i);
@@ -521,9 +522,12 @@ final class Entities {
                 sub.initializeListener(null, null); builtinSubscriber = sub; return sub;
             } catch (RuntimeException error) { sub.close(true); throw error; }
         }
+        /** Any sample and view state of instances that are alive: what has left the domain is not discovered any more. */
+        private static final int DISCOVERED = 1 | 2 | 4 | 8 | 16;
         private State discoveryReader(int topicKind) {
-            for (State child : builtins().children) if (child.builtinKind == topicKind && child.handle != 0) return child;
-            if (topicKind == 2 && builtins().children.stream().noneMatch(child -> child.builtinKind == 2))
+            State sub = builtins();
+            for (State child : sub.children) if (child.builtinKind == topicKind && child.handle != 0) return child;
+            if (topicKind == 2 && sub.topicDiscoveryDisabled)
                 throw new UnsupportedOperationException("Topic discovery is disabled in this Cyclone DDS core");
             throw new Errors.Precondition(env, "Built-in reader is closed");
         }
@@ -531,7 +535,7 @@ final class Entities {
             State reader = discoveryReader(topicKind);
             Set<InstanceHandle> result = new LinkedHashSet<>();
             long own = Native.instanceHandle(handle);
-            for (DiscoveryData sample : Native.builtinRead(reader.handle, topicKind, 65536, 0, 127, 0, false))
+            for (DiscoveryData sample : Native.builtinRead(reader.handle, topicKind, 65536, 0, DISCOVERED, 0, false))
                 if (sample.info().validData() && (topicKind != 1 || sample.info().instanceHandle() != own))
                     result.add(new Values.Handle(env, sample.info().instanceHandle()).immutableCopy());
             return Collections.unmodifiableSet(result);
@@ -540,7 +544,7 @@ final class Entities {
             long value = Values.handleValue(instance, env);
             if (value == 0) throw new IllegalArgumentException("A non-nil discovery handle is required");
             State reader = discoveryReader(topicKind);
-            var samples = Native.builtinRead(reader.handle, topicKind, 1, 0, 127, value, false);
+            var samples = Native.builtinRead(reader.handle, topicKind, 1, 0, DISCOVERED, value, false);
             if (samples.length == 0 || !samples[0].info().validData()) throw new Errors.Precondition(env, "Unknown discovery handle");
             return Discovery.data(env, samples[0]);
         }
