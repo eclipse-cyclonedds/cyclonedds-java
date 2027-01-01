@@ -1,5 +1,5 @@
 /*
- * Copyright(c) 2026 Sven Trittler
+ * Copyright(c) 2026 Contributors to the Eclipse Foundation
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -38,7 +38,7 @@ final class SqlCondition {
     }
     private static final String INTEGER = "(?:0[xX][0-9A-Fa-f]+|[0-9]+)";
     private static final String MEMBER = "[A-Za-z_][A-Za-z_0-9]*(?:\\s*\\[\\s*" + INTEGER + "\\s*\\])*";
-    private static final Pattern TOKEN = Pattern.compile("\\s+|'[^']*(?:''[^']*)*'|%[0-9]+|" + MEMBER + "(?:\\." + MEMBER + ")*"
+    private static final Pattern TOKEN = Pattern.compile("\\s+|%[0-9]+|" + MEMBER + "(?:\\." + MEMBER + ")*"
         + "|0[xX][0-9A-Fa-f]+[lL]?|[0-9]+[lL]|(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][-+]?[0-9]+)?|<=|>=|<>|!=|[-=<>(),+*/]");
     private static final Pattern INTEGER_VALUE = Pattern.compile("([-+]?)(?:0[xX]([0-9A-Fa-f]+)|([0-9]+))[lL]?");
     private static final Set<String> COMPARISONS = Set.of("=", "!=", "<>", "<", "<=", ">", ">=");
@@ -51,13 +51,23 @@ final class SqlCondition {
     private SqlCondition(Class<?> type, String expression, List<String> parameters) {
         this.type = type; this.parameters = parameters;
         var matcher = TOKEN.matcher(expression);
-        int end = 0;
-        while (matcher.find()) {
-            if (matcher.start() != end) throw invalid("Unexpected character");
-            String token = matcher.group(); end = matcher.end();
+        for (int start = 0, end; start < expression.length(); start = end) {
+            if (expression.charAt(start) == '\'') end = endOfString(expression, start);
+            else end = matcher.region(start, expression.length()).lookingAt() ? matcher.end() : -1;
+            if (end < 0) throw invalid("Unexpected character");
+            String token = expression.substring(start, end);
             if (!token.isBlank()) tokens.add(token);
         }
-        if (end != expression.length() || tokens.isEmpty()) throw invalid("Invalid expression");
+        if (tokens.isEmpty()) throw invalid("Invalid expression");
+    }
+    /** After the closing quote, or -1. Not a pattern, which would need stack for every doubled quote. */
+    private static int endOfString(String expression, int start) {
+        for (int i = start + 1; i < expression.length(); i++) {
+            if (expression.charAt(i) != '\'') continue;
+            if (i + 1 < expression.length() && expression.charAt(i + 1) == '\'') i++;
+            else return i + 1;
+        }
+        return -1;
     }
     /** The result is TRUE, FALSE or, when unknown, null. */
     static Function<Object,Object> compile(Class<?> type, String expression, List<String> parameters) {
@@ -116,11 +126,15 @@ final class SqlCondition {
         Term result;
         if (accept("BETWEEN")) {
             Term low = sum(); require("AND"); Term high = sum();
-            result = logic(List.of(compare(left, ">=", low), compare(left, "<=", high)), Boolean.FALSE);
+            result = between(left, low, high);
         } else if (accept("IN")) {
-            List<Term> matches = new ArrayList<>(); require("(");
-            do { matches.add(compare(left, "=", sum())); } while (accept(",")); require(")");
-            result = logic(matches, Boolean.TRUE);
+            require("(");
+            result = once(left, value -> {
+                List<Term> matches = new ArrayList<>();
+                do { matches.add(compare(value, "=", ofSample(sum()))); } while (accept(","));
+                return logic(matches, Boolean.TRUE);
+            });
+            require(")");
         } else if (accept("LIKE")) result = like(left, sum(), accept("ESCAPE") ? sum() : null);
         else {
             if (negated) throw invalid("NOT requires BETWEEN, IN or LIKE");
@@ -129,6 +143,24 @@ final class SqlCondition {
             result = compare(left, operator, sum());
         }
         return negated ? negate(result) : result;
+    }
+
+    /**
+     * Evaluates the left operand once for all comparisons with it, so that nested conditions do not double the time with
+     * every level. The condition gets the sample together with that value, or null to look up a constant.
+     */
+    private Term once(Term left, Function<Term,Term> condition) {
+        Term value = new Term(left.kind, left.type, left.integral, left.constant, left.name, left.text,
+            pair -> pair == null ? left.get(null) : ((Object[]) pair)[1]);
+        Term result = condition.apply(value);
+        return new Term(Kind.BOOLEAN, false, sample -> result.get(new Object[]{sample, left.get(sample)}));
+    }
+    private Term between(Term left, Term low, Term high) {
+        return once(left, value -> logic(List.of(compare(value, ">=", ofSample(low)), compare(value, "<=", ofSample(high))), Boolean.FALSE));
+    }
+    private static Term ofSample(Term term) {
+        return new Term(term.kind, term.type, term.integral, term.constant, term.name, term.text,
+            pair -> term.get(pair == null ? null : ((Object[]) pair)[0]));
     }
 
     // Values, loosest binding first.

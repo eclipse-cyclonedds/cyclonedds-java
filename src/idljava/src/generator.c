@@ -24,6 +24,15 @@
 #include "idl/processor.h"
 #include "idl/file.h"
 #include "idl/version.h"
+#include "dds/ddsc/dds_opcodes.h"
+
+/* Cores after 11.1.1 revised the rules for keys, and define this flag since then. Before that, the key of every
+   union is only its discriminator, and structures that inherit from another one are not usable in a key. */
+#ifdef DDS_TOPIC_KEY_NO_ALLOC
+#define CORE_REVISED_KEYS true
+#else
+#define CORE_REVISED_KEYS false
+#endif
 
 /* Match idlcxx's representation restrictions without private core exports.
    Compact enum XCDR1 streams are additionally excluded because the pinned core
@@ -350,32 +359,96 @@ static void emit_hex(FILE *out, const unsigned char *bytes, size_t count) {
   fputs("        ))", out);
 }
 
-/* Emit leaf copies using the same AST key-path predicate as the C descriptor backend.
-   This preserves non-key fields even when appendable key deserialization defaults
-   trailing fields in the core's generic stream interpreter. */
-static void emit_key_copies(FILE *out, const idl_pstate_t *pstate, const idl_struct_t *topic,
-    const idl_struct_t *node, const idl_node_t **nodes, size_t count, const char *access) {
-  for (const idl_member_t *m = node->members; m; m = (const idl_member_t *) m->node.next)
-    for (const idl_declarator_t *d = m->declarators; d; d = (const idl_declarator_t *) d->node.next) {
-      nodes[count] = &m->node; nodes[count + 1] = &d->node;
-      idl_path_t path = {.length = count + 2, .nodes = nodes};
-      uint32_t order;
-      if (idl_is_topic_key(topic, pstate->keylists, &path, &order) == IDL_KEYTYPE_NONE) continue;
-      const char *member = mapped_name(d);
-      struct array_shape array = shape(member_spec(m, d));
-      if (!array.count && idl_is_struct(array.base) && count + 4 < 128) {
-        size_t size = strlen(access) + strlen(member) + sizeof(".get_()");
-        char *nested = malloc(size);
-        if (!nested) { allocation_failed = true; return; }
-        snprintf(nested, size, "%s.get_%s()", access, member);
-        nodes[count + 2] = (const idl_node_t *) array.base;
-        emit_key_copies(out, pstate, topic, array.base, nodes, count + 3, nested);
-        free(nested);
-      } else if (!array.count && idl_is_union(array.base) && ((const idl_union_t *) array.base)->switch_type_spec->key.value) {
-        fputs("            ", out); emit_codec(out, array.base);
-        fprintf(out, ".copyKeys($target%s.get_%s(), $source%s.get_%s());\n", access, member, access, member);
-      } else fprintf(out, "            $target%s.set_%s($source%s.get_%s());\n", access, member, access, member);
+static bool non_serialized(const idl_node_t *node);
+/* The core's rule for a structure inside a key: its key members, or all members if it has none.
+   Members of a keylist carry the same flag. */
+static bool nested_key(const idl_member_t *m) {
+  return m->key.value || idl_is_keyless(idl_parent(&m->node), false);
+}
+/* The same for a member of node, which may be inherited: a keylist on a derived structure leaves the members
+   of its base out of the key. */
+static bool member_in_key(const idl_struct_t *node, const idl_member_t *m) {
+  return nested_key(m) && (m->key.value || idl_is_keyless(node, false));
+}
+/* Core 11.1.1 crashes when it creates a topic with such a key, or adds members to the key that do not belong to it.
+   Unions need no check: with such a core only their discriminator is part of the key. */
+static bool derived_key(const idl_struct_t *node, bool nested, size_t depth) {
+  if (depth > 64) return false;
+  if (node->inherit_spec) {
+    if (nested && node->members) return true;
+    if (derived_key(node->inherit_spec->base, nested, depth + 1)) return true;
+  }
+  for (const idl_member_t *m = node->members; m; m = idl_next(m)) {
+    if (!(nested ? nested_key(m) : m->key.value)) continue;
+    const void *type = shape(m->type_spec).base;
+    while (idl_is_sequence(type)) type = shape(((const idl_sequence_t *) type)->type_spec).base;
+    if (idl_is_struct(type) && derived_key(type, true, depth + 1)) return true;
+  }
+  return false;
+}
+/* A key must not reach an optional member, the same rule the C compiler applies. A structure inside a key
+   contributes its key members, or all of them if it has none, and a union without a key discriminator contributes all cases. */
+struct key_types { const void **items; size_t count, capacity; };
+static bool optional_in_key(const void *type, bool nested, struct key_types *seen) {
+  while (idl_is_sequence(type)) type = shape(((const idl_sequence_t *) type)->type_spec).base;
+  if (!idl_is_struct(type) && !idl_is_union(type)) return false;
+  if (nested) {
+    for (size_t i = 0; i < seen->count; i++) if (seen->items[i] == type) return false;
+    if (seen->count == seen->capacity) {
+      size_t capacity = seen->capacity ? 2 * seen->capacity : 16;
+      const void **items = realloc(seen->items, capacity * sizeof(*items));
+      if (!items) { allocation_failed = true; return false; }
+      seen->items = items; seen->capacity = capacity;
     }
+    seen->items[seen->count++] = type;
+  }
+  if (idl_is_union(type)) {
+    const idl_union_t *node = type;
+    if (node->switch_type_spec->key.value) return false;
+    for (const idl_case_t *c = node->cases; c; c = idl_next(c))
+      if (optional_in_key(shape(c->type_spec).base, true, seen)) return true;
+    return false;
+  }
+  const idl_struct_t *node = type;
+  if (node->inherit_spec && optional_in_key(node->inherit_spec->base, nested, seen)) return true;
+  for (const idl_member_t *m = node->members; m; m = idl_next(m)) {
+    if (!(nested ? nested_key(m) : m->key.value)) continue;
+    if (m->optional.value || optional_in_key(shape(m->type_spec).base, true, seen)) return true;
+  }
+  return false;
+}
+/* Emit leaf copies, so that a holder keeps its other fields. The access path is the same in target and source. */
+static void emit_key_copies(FILE *out, const idl_struct_t *top, const idl_struct_t *node, const char *access, size_t depth, size_t loops) {
+  if (node->inherit_spec) emit_key_copies(out, top, node->inherit_spec->base, access, depth, loops);
+  for (const idl_member_t *m = node->members; m; m = (const idl_member_t *) m->node.next) {
+    if (non_serialized(&m->node) || !(depth ? member_in_key(top, m) : m->key.value)) continue;
+    for (const idl_declarator_t *d = m->declarators; d; d = (const idl_declarator_t *) d->node.next) {
+      const char *member = mapped_name(d);
+      const struct array_shape array = shape(member_spec(m, d));
+      const bool is_struct = idl_is_struct(array.base);
+      /* The same rule as in emit_union: otherwise the whole union is the key. */
+      const bool is_union = idl_is_union(array.base) && (((const idl_union_t *) array.base)->switch_type_spec->key.value || !CORE_REVISED_KEYS);
+      if ((!is_struct && !is_union) || depth >= 64) {
+        fprintf(out, "            $target%s.set_%s($source%s.get_%s());\n", access, member, access, member); continue;
+      }
+      if (m->external.value)
+        fprintf(out, "            if ($target%s.get_%s() == null) $target%s.set_%s($source%s.get_%s());\n", access, member, access, member, access, member);
+      size_t size = strlen(access) + strlen(member) + sizeof(".get_()") + 24 * array.count;
+      char *nested = malloc(size);
+      if (!nested) { allocation_failed = true; return; }
+      int used = snprintf(nested, size, "%s.get_%s()", access, member);
+      for (size_t i = 0; i < array.count; i++) {
+        fprintf(out, "            for (int $%zu = 0; $%zu < %"PRIu32"; $%zu++) {\n", loops + i, loops + i, array.sizes[i], loops + i);
+        used += snprintf(nested + used, size - (size_t) used, "[$%zu]", loops + i);
+      }
+      if (is_struct) emit_key_copies(out, array.base, array.base, nested, depth + 1, loops + array.count);
+      else {
+        fputs("            ", out); emit_codec(out, array.base); fprintf(out, ".copyKeys($target%s, $source%s);\n", nested, nested);
+      }
+      for (size_t i = 0; i < array.count; i++) fputs("            }\n", out);
+      free(nested);
+    }
+  }
 }
 
 struct java_field { const idl_member_t *member; const idl_declarator_t *decl; };
@@ -556,19 +629,26 @@ static void emit_range_check(FILE *out, const void *spec, const idl_literal_t *l
     case IDL_ULLONG: case IDL_UINT64: method = "long"; break;
     default: break;
   }
-  fputs("        if (", out);
+  /* A bound of an array applies to its elements. */
+  const size_t dimensions = shape(spec).count;
+  char value[32] = "$value";
+  fputs("        ", out);
+  for (size_t i = 0; i < dimensions; i++) {
+    fprintf(out, "for (var $%zu : %s) ", i, value); snprintf(value, sizeof(value), "$%zu", i);
+  }
+  fputs("if (", out);
   if (promote_width() && (idl_type(type) == IDL_ULLONG || idl_type(type) == IDL_UINT64)) {
-    fputs("$value.compareTo(", out); emit_literal(out, spec, bound); fprintf(out, ") %s 0", minimum ? "<" : ">");
+    fprintf(out, "%s.compareTo(", value); emit_literal(out, spec, bound); fprintf(out, ") %s 0", minimum ? "<" : ">");
   } else if (method && strcmp(method, "long") == 0) {
-    fputs("java.lang.Long.compareUnsigned($value, ", out); emit_literal(out, spec, bound);
+    fprintf(out, "java.lang.Long.compareUnsigned(%s, ", value); emit_literal(out, spec, bound);
     fprintf(out, ") %s 0", minimum ? "<" : ">");
   } else if (method) {
-    fprintf(out, "%s($value) %s %s(", method, minimum ? "<" : ">", method);
+    fprintf(out, "%s(%s) %s %s(", method, value, minimum ? "<" : ">", method);
     emit_literal(out, spec, bound); fputc(')', out);
   } else {
     if (idl_type(type) == IDL_FLOAT || idl_type(type) == IDL_DOUBLE)
-      fprintf(out, "java.lang.%s.isNaN($value) || ", idl_type(type) == IDL_FLOAT ? "Float" : "Double");
-    fprintf(out, "$value %s ", minimum ? "<" : ">"); emit_literal(out, spec, bound);
+      fprintf(out, "java.lang.%s.isNaN(%s) || ", idl_type(type) == IDL_FLOAT ? "Float" : "Double", value);
+    fprintf(out, "%s %s ", value, minimum ? "<" : ">"); emit_literal(out, spec, bound);
   }
   fputs(") throw new IllegalArgumentException(\"IDL range exceeded\");\n", out);
 }
@@ -706,34 +786,24 @@ static bool names_package(const void *spec, const char *package) {
 }
 /* The key copies name the codec of a union, also of one deep inside nested structures. This walks them as
    emit_key_copies does. */
-static bool key_names_package(const idl_pstate_t *pstate, const idl_struct_t *topic, const idl_struct_t *node,
-    const idl_node_t **nodes, size_t count, const char *package) {
-  for (const idl_member_t *m = node->members; m; m = idl_next(m))
-    for (const idl_declarator_t *d = m->declarators; d; d = idl_next(d)) {
-      nodes[count] = &m->node; nodes[count + 1] = &d->node;
-      idl_path_t path = {.length = count + 2, .nodes = nodes};
-      uint32_t order;
-      if (idl_is_topic_key(topic, pstate->keylists, &path, &order) == IDL_KEYTYPE_NONE) continue;
-      struct array_shape array = shape(member_spec(m, d));
-      if (array.count) continue;
-      if (idl_is_union(array.base) && ((const idl_union_t *) array.base)->switch_type_spec->key.value
-          && names_package(array.base, package)) return true;
-      if (idl_is_struct(array.base) && count + 4 < 128) {
-        nodes[count + 2] = (const idl_node_t *) array.base;
-        if (key_names_package(pstate, topic, array.base, nodes, count + 3, package)) return true;
-      }
-    }
+static bool key_names_package(const idl_struct_t *top, const idl_struct_t *node, const char *package, size_t depth) {
+  if (node->inherit_spec && key_names_package(top, node->inherit_spec->base, package, depth)) return true;
+  for (const idl_member_t *m = node->members; m; m = idl_next(m)) {
+    if (depth >= 64 || non_serialized(&m->node) || !(depth ? member_in_key(top, m) : m->key.value)) continue;
+    const void *type = shape(m->type_spec).base;
+    if (idl_is_struct(type) && key_names_package(type, type, package, depth + 1)) return true;
+    if (idl_is_union(type) && (((const idl_union_t *) type)->switch_type_spec->key.value || !CORE_REVISED_KEYS)
+        && names_package(type, package)) return true;
+  }
   return false;
 }
 /* A field hides a package of the same name from the expressions of its class. It needs another name if the class
    refers to such a package. Other fields keep theirs, which Java serialization depends on. IDL names have no '$', and no
    generated name starts with this prefix. */
-static const char *field_prefix(const idl_pstate_t *pstate, const idl_struct_t *node, const struct java_field *fields,
-    size_t count, const char *member) {
-  /* Only the direct base is named, others matter through the types of their members. */
-  if (node->inherit_spec && names_package(node->inherit_spec->base, member)) return "$f_";
-  const idl_node_t *nodes[128] = {(const idl_node_t *) node};
-  if (key_names_package(pstate, node, node, nodes, 1, member)) return "$f_";
+static const char *field_prefix(const idl_struct_t *node, const struct java_field *fields, size_t count,
+    const char *member) {
+  /* A base is named only as a type, which a field does not hide. */
+  if (key_names_package(node, node, member, 0)) return "$f_";
   for (size_t i = 0; i < count; i++) {
     const idl_member_t *m = fields[i].member;
     const bool own = idl_parent(&m->node) == (const void *) node;
@@ -764,6 +834,10 @@ static idl_retcode_t emit_struct(FILE *out, const idl_pstate_t *pstate, const id
     fprintf(stderr, "idljava: unsupported member type\n"); return IDL_RETCODE_UNSUPPORTED;
   }
   for (size_t i = 0; i < count; i++)
+    if (fields[i].member->value.value && shape(member_spec(fields[i].member, fields[i].decl)).count) {
+      fprintf(stderr, "idljava: @default is not supported for the array %s\n", idl_identifier(fields[i].decl)); return IDL_RETCODE_UNSUPPORTED;
+    }
+  for (size_t i = 0; i < count; i++)
     if (!validate_bounds(member_spec(fields[i].member, fields[i].decl), fields[i].member->min.value, fields[i].member->max.value))
       return IDL_RETCODE_UNSUPPORTED;
   idl_typeinfo_typemap_t blobs = {0};
@@ -783,7 +857,7 @@ static idl_retcode_t emit_struct(FILE *out, const idl_pstate_t *pstate, const id
   for (size_t i = inherited; i < count; i++) {
     const idl_member_t *m = fields[i].member; const idl_declarator_t *d = fields[i].decl; mapping_context = &m->node;
     emit_annotations(out, &m->node);
-    fputs(non_serialized(&m->node) ? "    private transient " : "    private ", out); emit_member_type(out, m, d); fprintf(out, " %s%s = ", field_prefix(pstate, node, fields, count, mapped_name(d)), mapped_name(d));
+    fputs(non_serialized(&m->node) ? "    private transient " : "    private ", out); emit_member_type(out, m, d); fprintf(out, " %s%s = ", field_prefix(node, fields, count, mapped_name(d)), mapped_name(d));
     member_default(out, m, d); fputs(";\n", out);
   }
   fprintf(out, "    public %s() {}\n", name);
@@ -810,7 +884,7 @@ static idl_retcode_t emit_struct(FILE *out, const idl_pstate_t *pstate, const id
     const char *member = mapped_name(d);
     if (strcmp(mapped_name(d), idl_identifier(d)) != 0) { fputs("    @org.eclipse.cyclonedds.topic.IdlName(", out); java_string(out, idl_identifier(d)); fputs(")\n", out); }
     emit_unsigned_marker(out, spec);
-    fputs("    public ", out); emit_member_type(out, m, d); fprintf(out, " get_%s() { return %s%s; }\n", member, field_prefix(pstate, node, fields, count, member), member);
+    fputs("    public ", out); emit_member_type(out, m, d); fprintf(out, " get_%s() { return %s%s; }\n", member, field_prefix(node, fields, count, member), member);
     if (short_accessor(node, member)) { fputs("    public ", out); emit_member_type(out, m, d); fprintf(out, " %s() { return get_%s(); }\n", member, member); }
     fprintf(out, "    public void set_%s(", member); emit_member_type(out, m, d); fputs(" $value) {\n", out);
     bool ref = a.count || idl_is_string(type) || idl_type(type) == IDL_WSTRING || idl_is_sequence(type) || idl_is_struct(type) || idl_is_enum(type) || idl_is_bitmask(type) || idl_is_union(type) || (promote_width() && (idl_type(type) == IDL_UINT64 || idl_type(type) == IDL_ULLONG)) || m->external.value || m->optional.value;
@@ -823,7 +897,7 @@ static idl_retcode_t emit_struct(FILE *out, const idl_pstate_t *pstate, const id
     emit_range_check(out, spec, m->min.value, true);
     emit_range_check(out, spec, m->max.value, false);
     if (m->optional.value || m->external.value) fputs("        }\n", out);
-    fprintf(out, "        this.%s%s = $value;\n    }\n", field_prefix(pstate, node, fields, count, member), member);
+    fprintf(out, "        this.%s%s = $value;\n    }\n", field_prefix(node, fields, count, member), member);
     if (java_naming(&d->node)) {
       const char *suffix = transform_name(idl_identifier(d), 2);
       if (strcmp(suffix, "Class") == 0) suffix = "_Class";
@@ -835,11 +909,14 @@ static idl_retcode_t emit_struct(FILE *out, const idl_pstate_t *pstate, const id
   fputs("    private java.lang.Object[] $memberValues() { return new java.lang.Object[]{", out);
   for (size_t i = 0; i < count; i++) fprintf(out, "%sorg.eclipse.cyclonedds.core.cdr.CdrCodecs.comparable(get_%s())", i ? ", " : "", mapped_name(fields[i].decl));
   fprintf(out, "}; }\n    @Override public boolean equals(java.lang.Object $value) { return $value != null && $value.getClass() == getClass() && java.util.Arrays.deepEquals($memberValues(), ((%s) $value).$memberValues()); }\n    @Override public int hashCode() { return java.util.Arrays.deepHashCode($memberValues()); }\n    @Override public java.lang.String toString() { return \"%s\" + java.util.Arrays.deepToString($memberValues()); }\n", name, name);
-  fprintf(out, "    private static final org.eclipse.cyclonedds.topic.TypeSupport.Codec<%s> $CODEC = new org.eclipse.cyclonedds.topic.TypeSupport.Codec<>() {\n        public void write(org.eclipse.cyclonedds.core.cdr.CdrWriter $w, %s $value) {\n            $w.enter($value);\n            try {\n            int __end = $w.beginType(%d);\n", name, name, ext);
+  fprintf(out, "    private static final org.eclipse.cyclonedds.topic.TypeSupport.Codec<%s> $CODEC = new org.eclipse.cyclonedds.topic.TypeSupport.Codec<>() {\n        public void write(org.eclipse.cyclonedds.core.cdr.CdrWriter $w, %s $value) {\n            $w.enter($value);\n            try {\n            int __end = $w.beginKeyedType(%d);\n", name, name, ext);
   for (size_t i = 0; i < count; i++) {
     const idl_member_t *m = fields[i].member; const idl_declarator_t *d = fields[i].decl; mapping_context = &m->node;
     const char *member = mapped_name(d);
     if (non_serialized(&m->node)) continue;
+    /* A serialized key contains only the key members. */
+    const bool in_key = member_in_key(node, m);
+    if (!in_key) fputs("            if (!$w.isKey()) {\n", out);
     if (ext == 2) {
       if (m->optional.value) fprintf(out, "            if ($value.get_%s() != null) {\n", member);
       fprintf(out, "            int __m%zu = $w.beginMember(%"PRIu32", %s);\n", i, d->id.value, m->must_understand.value || m->key.value ? "true" : "false");
@@ -850,16 +927,21 @@ static idl_retcode_t emit_struct(FILE *out, const idl_pstate_t *pstate, const id
     if (ext != 2 && m->optional.value) fprintf(out, ", %"PRIu32", %s)", d->id.value, m->must_understand.value ? "true" : "false");
     fprintf(out, ".write($w, $value.get_%s());\n", member);
     if (ext == 2) { fprintf(out, "            $w.endMember(__m%zu);\n", i); if (m->optional.value) fputs("            }\n", out); }
+    if (!in_key) fputs("            }\n", out);
   }
   fprintf(out, "            $w.endType(__end);\n            } finally { $w.leave($value); }\n        }\n        public %s read(org.eclipse.cyclonedds.core.cdr.CdrReader $r) {\n", name);
-  if (ext == 2) fputs("            var __members = $r.beginMutable();\n", out);
-  else fprintf(out, "            int __end = $r.beginType(%d);\n", ext);
+  if (ext == 2) fputs("            var __members = $r.beginKeyedMutable();\n", out);
+  else fprintf(out, "            int __end = $r.beginKeyedType(%d);\n", ext);
   fprintf(out, "            var $value = new %s();\n", name);
   for (size_t i = 0; i < count; i++) {
     const idl_member_t *m = fields[i].member; const idl_declarator_t *d = fields[i].decl; mapping_context = &m->node;
     if (non_serialized(&m->node)) continue;
-    if (ext == 2) fprintf(out, "            if ($r.beginMember(__members, %"PRIu32")) {\n", d->id.value);
-    else if (ext == 1) fputs("            if ($r.hasRemaining()) {\n", out);
+    /* A serialized key contains only the key members. */
+    const bool key = member_in_key(node, m);
+    const char *skip = key ? "" : "!$r.isKey() && ";
+    if (ext == 2) fprintf(out, "            if (%s$r.beginMember(__members, %"PRIu32")) {\n", skip, d->id.value);
+    else if (ext == 1) fprintf(out, "            if (%s$r.hasRemaining()) {\n", skip);
+    else if (!key) fputs("            if (!$r.isKey()) {\n", out);
     bool last = true;
     for (size_t j = i + 1; j < count; j++) if (!non_serialized(&fields[j].member->node)) { last = false; break; }
     fprintf(out, "            $r.prepareValue(%s);\n", last ? "true" : "false");
@@ -875,12 +957,11 @@ static idl_retcode_t emit_struct(FILE *out, const idl_pstate_t *pstate, const id
     if (m->optional.value && ext != 2) fprintf(out, ", %"PRIu32", %s)", d->id.value, m->must_understand.value ? "true" : "false");
     fputs(".read($r));\n", out);
     if (ext == 2) fputs("            $r.endMember();\n", out);
-    if (ext != 0) fputs("            }\n", out);
+    if (ext != 0 || !key) fputs("            }\n", out);
   }
   fputs(ext == 2 ? "            $r.endMutable(__members); return $value;\n        }\n" : "            $r.endType(__end); return $value;\n        }\n", out);
   fprintf(out, "        public void copyKeys(%s $target, %s $source) {\n", name, name);
-  if (base) { char *q = qualified(&base->node, ".", true); fprintf(out, "            %s.$codec$%s().copyKeys($target, $source);\n", q, mapped_name(base)); free(q); }
-  const idl_node_t *key_nodes[128] = {&node->node}; emit_key_copies(out, pstate, node, node, key_nodes, 1, "");
+  emit_key_copies(out, node, node, "", 0, 0);
   fputs("        }\n    };\n", out);
   char *dds_name = qualified(&node->node, "::", false);
   fprintf(out, "    private static final org.eclipse.cyclonedds.topic.TypeSupport<%s> $TYPE = new org.eclipse.cyclonedds.topic.TypeSupport<>(\"%s\", %s,\n        ", name, dds_name, idl_is_keyless(node, pstate->keylists) ? "false" : "true");
@@ -888,8 +969,13 @@ static idl_retcode_t emit_struct(FILE *out, const idl_pstate_t *pstate, const id
   /* A base can be extended in a separately compiled IDL file. Type-specific
      varargs keep zero-argument calls typed without incompatible static method
      hiding, and overload resolution selects the most-derived class. */
-  fprintf(out, "    public static org.eclipse.cyclonedds.topic.TypeSupport.Codec<%s> codec(%s... unused) { return $CODEC; }\n    public static org.eclipse.cyclonedds.topic.TypeSupport<%s> typeSupport(%s... unused) { return $TYPE; }\n", name, name, name, name);
-  fprintf(out, "    public static org.eclipse.cyclonedds.topic.TypeSupport.Codec<%s> $codec$%s() { return $CODEC; }\n    public static org.eclipse.cyclonedds.topic.TypeSupport<%s> $typeSupport$%s() { return $TYPE; }\n", name, name, name, name);
+  /* Such a type can be part of another one, but the core would crash on a topic of it. Topics are refused before
+     any output, so this is a structure that is only nested. */
+  const char *topic_type = !CORE_REVISED_KEYS && derived_key(node, false, 0)
+    ? "throw new java.lang.UnsupportedOperationException(\"This Cyclone DDS core cannot create a topic with a derived structure in its key\");"
+    : "return $TYPE;";
+  fprintf(out, "    public static org.eclipse.cyclonedds.topic.TypeSupport.Codec<%s> codec(%s... unused) { return $CODEC; }\n    public static org.eclipse.cyclonedds.topic.TypeSupport<%s> typeSupport(%s... unused) { %s }\n", name, name, name, name, topic_type);
+  fprintf(out, "    public static org.eclipse.cyclonedds.topic.TypeSupport.Codec<%s> $codec$%s() { return $CODEC; }\n    public static org.eclipse.cyclonedds.topic.TypeSupport<%s> $typeSupport$%s() { %s }\n", name, name, name, name, topic_type);
   emit_verbatim(out, &node->node, "END_DECLARATION");
   fputs("}\n", out);
   free(dds_name); free(blobs.typeinfo); free(blobs.typemap); return IDL_RETCODE_OK;
@@ -1030,7 +1116,7 @@ static idl_retcode_t emit_union(FILE *out, const idl_pstate_t *pstate, const idl
       fputs("        if (java.util.Objects.equals($d, ", out); emit_discriminant(out, discriminator, label->const_expr); fprintf(out, ")) return %d;\n", index);
     }
   }
-  fprintf(out, "        return %d;\n    }\n    public %s() {\n        switch (__branch(__discriminator)) {\n", default_index, name);
+  fprintf(out, "        return %d;\n    }\n    public %s() { __initialize(); }\n    /** Sets the default value of the selected member. */\n    private void __initialize() {\n        switch (__branch(__discriminator)) {\n", default_index, name);
   index = 0;
   for (const idl_case_t *branch = node->cases; branch; branch = (const idl_case_t *) branch->node.next, index++) {
     mapping_context = &branch->node;
@@ -1040,7 +1126,7 @@ static idl_retcode_t emit_union(FILE *out, const idl_pstate_t *pstate, const idl
     else emit_default(out, case_spec(branch));
     fputs(";\n", out);
   }
-  fputs("            default -> {}\n        }\n    }\n", out);
+  fputs("            default -> __value = null;\n        }\n    }\n", out);
   emit_discriminator_marker(out, discriminator);
   fputs("    public ", out); emit_discriminator_type(out, discriminator);
   fputs(" get_discriminator() { return __discriminator; }\n", out);
@@ -1088,11 +1174,13 @@ static idl_retcode_t emit_union(FILE *out, const idl_pstate_t *pstate, const idl
   }
   fprintf(out, "    @Override public boolean equals(java.lang.Object other) { return other instanceof %s u && java.util.Objects.equals(__discriminator, u.__discriminator) && java.util.Objects.deepEquals(org.eclipse.cyclonedds.core.cdr.CdrCodecs.comparable(__value), org.eclipse.cyclonedds.core.cdr.CdrCodecs.comparable(u.__value)); }\n", name);
   fputs("    @Override public int hashCode() { return java.util.Arrays.deepHashCode(new java.lang.Object[]{__discriminator, org.eclipse.cyclonedds.core.cdr.CdrCodecs.comparable(__value)}); }\n", out);
-  fprintf(out, "    private static final org.eclipse.cyclonedds.topic.TypeSupport.Codec<%s> $CODEC = new org.eclipse.cyclonedds.topic.TypeSupport.Codec<>() {\n        public void write(org.eclipse.cyclonedds.core.cdr.CdrWriter $w, %s $value) {\n            $w.enter($value);\n            try {\n            int __end = $w.beginType(%d);\n", name, name, extensibility);
+  fprintf(out, "    private static final org.eclipse.cyclonedds.topic.TypeSupport.Codec<%s> $CODEC = new org.eclipse.cyclonedds.topic.TypeSupport.Codec<>() {\n        public void write(org.eclipse.cyclonedds.core.cdr.CdrWriter $w, %s $value) {\n            $w.enter($value);\n            try {\n            int __end = $w.beginKeyedType(%d);\n", name, name, extensibility);
   if (extensibility == 2) fputs("            int __disc = $w.beginMember(0, true);\n", out);
   fputs("            ", out); emit_discriminator_codec(out, discriminator); fputs(".write($w, $value.get_discriminator());\n", out);
   if (extensibility == 2) fputs("            $w.endMember(__disc);\n", out);
-  fputs("            switch (__branch($value.get_discriminator())) {\n", out);
+  /* The same rule as in read(). */
+  const bool discriminator_key = node->switch_type_spec->key.value || !CORE_REVISED_KEYS;
+  fprintf(out, "            %sswitch (__branch($value.get_discriminator())) {\n", discriminator_key ? "if (!$w.isKey()) " : "");
   index = 0;
   for (const idl_case_t *branch = node->cases; branch; branch = (const idl_case_t *) branch->node.next, index++) {
     mapping_context = &branch->node;
@@ -1105,11 +1193,15 @@ static idl_retcode_t emit_union(FILE *out, const idl_pstate_t *pstate, const idl
   }
   fputs("                default -> {}\n            }\n            $w.endType(__end);\n            } finally { $w.leave($value); }\n        }\n", out);
   fprintf(out, "        public %s read(org.eclipse.cyclonedds.core.cdr.CdrReader $r) {\n", name);
-  if (extensibility == 2) fputs("            var __members = $r.beginMutable();\n            if (!$r.beginMember(__members, 0)) throw new IllegalArgumentException(\"Missing mutable union discriminator\");\n", out);
-  else fprintf(out, "            int __end = $r.beginType(%d);\n", extensibility);
+  if (extensibility == 2) fputs("            var __members = $r.beginKeyedMutable();\n            if (!$r.beginMember(__members, 0)) throw new IllegalArgumentException(\"Missing mutable union discriminator\");\n", out);
+  else fprintf(out, "            int __end = $r.beginKeyedType(%d);\n", extensibility);
   fputs("            var $d = ", out); emit_discriminator_codec(out, discriminator); fputs(".read($r)", out); fputs(";\n", out);
   if (extensibility == 2) fputs("            $r.endMember();\n", out);
-  fprintf(out, "            var $value = new %s();\n            switch (__branch($d)) {\n", name);
+  fprintf(out, "            var $value = new %s();\n", name);
+  /* The key of a union is its discriminator. Without @key on it, a revised core uses the complete union. */
+  if (discriminator_key) fprintf(out, "            if ($r.isKey()) { $value.__discriminator = $d; $value.__initialize(); %s; return $value; }\n",
+    extensibility == 2 ? "$r.endMutable(__members)" : "$r.endType(__end)");
+  fputs("            switch (__branch($d)) {\n", out);
   index = 0;
   for (const idl_case_t *branch = node->cases; branch; branch = (const idl_case_t *) branch->node.next, index++) {
     mapping_context = &branch->node;
@@ -1125,8 +1217,7 @@ static idl_retcode_t emit_union(FILE *out, const idl_pstate_t *pstate, const idl
   fputs("            }\n", out);
   fputs(extensibility == 2 ? "            $r.endMutable(__members); return $value;\n        }\n" : "            $r.endType(__end); return $value;\n        }\n", out);
   fprintf(out, "        public void copyKeys(%s $target, %s $source) {\n", name, name);
-  if (!idl_is_keyless(node, pstate->keylists))
-    fputs("            if (__branch($target.__discriminator) != __branch($source.__discriminator)) $target.__value = $source.__value;\n            $target.__discriminator = $source.__discriminator;\n", out);
+  fputs("            if (__branch($target.__discriminator) != __branch($source.__discriminator)) $target.__value = $source.__value;\n            $target.__discriminator = $source.__discriminator;\n", out);
   fputs("        }\n    };\n", out);
   idl_typeinfo_typemap_t blobs = {0};
   idl_retcode_t rc = generate_metadata(pstate, &node->node, config, &blobs);
@@ -1478,7 +1569,7 @@ static bool bad_references(const struct reference_check *check) {
   }
   return false;
 }
-static idl_retcode_t check_references(const idl_pstate_t *pstate, const struct declarations *list) {
+static idl_retcode_t check_references(const struct declarations *list) {
   /* Only a class with the name of a top-level package can hide one. There are rarely any. */
   const char **roots = malloc((list->count ? 2 * list->count : 1) * sizeof(*roots));
   const char **names = malloc((list->count ? 2 * list->count : 1) * sizeof(*names));
@@ -1518,8 +1609,7 @@ static idl_retcode_t check_references(const idl_pstate_t *pstate, const struct d
     if (bad_references(&check)) rc = IDL_RETCODE_SEMANTIC_ERROR;
     /* The key copies name codecs of types deep inside the members. */
     if (rc == IDL_RETCODE_OK && idl_is_struct(node)) for (size_t j = 0; j < check.hiding_count; j++) {
-      const idl_node_t *nodes[128] = {node};
-      if (!key_names_package(pstate, (const idl_struct_t *) node, (const idl_struct_t *) node, nodes, 1, hiding[j])) continue;
+      if (!key_names_package((const idl_struct_t *) node, (const idl_struct_t *) node, hiding[j], 0)) continue;
       fprintf(stderr, "idljava: naming collision of %s with a package that %s uses\n", hiding[j], idl_identifier(node));
       rc = IDL_RETCODE_SEMANTIC_ERROR; break;
     }
@@ -1620,6 +1710,28 @@ static idl_retcode_t emit_packages(const idl_pstate_t *pstate, const idlc_genera
   }
   return IDL_RETCODE_OK;
 }
+/* Runs before any output, so that a refused schema leaves no classes behind. */
+static idl_retcode_t check_topic_keys(const idl_pstate_t *pstate, const idl_node_t *nodes) {
+  for (const idl_node_t *node = nodes; node; node = node->next) {
+    idl_retcode_t rc = IDL_RETCODE_OK;
+    if (idl_is_module(node)) rc = check_topic_keys(pstate, ((const idl_module_t *) node)->definitions);
+    else if (idl_is_struct(node) && idl_is_topic(node, pstate->keylists)) {
+      struct key_types seen = {0};
+      const bool optional = optional_in_key(node, false, &seen);
+      free(seen.items);
+      if (optional) {
+        fprintf(stderr, "idljava: a member that is part of the key of %s (possibly nested inside it) cannot be optional\n", idl_identifier(node));
+        rc = IDL_RETCODE_UNSUPPORTED;
+      } else if (!CORE_REVISED_KEYS && derived_key((const idl_struct_t *) node, false, 0)) {
+        fprintf(stderr, "idljava: the key of %s contains a structure that inherits from another one, which is not supported by this Cyclone DDS core\n", idl_identifier(node));
+        rc = IDL_RETCODE_UNSUPPORTED;
+      }
+    }
+    if (rc != IDL_RETCODE_OK) return rc;
+  }
+  return IDL_RETCODE_OK;
+}
+
 static idl_retcode_t emit_nodes(const idl_pstate_t *pstate, const idlc_generator_config_t *config, const idl_node_t *nodes) {
   for (const idl_node_t *node = nodes; node; node = node->next) {
     mapping_context = node;
@@ -1693,7 +1805,7 @@ idl_retcode_t generate(const idl_pstate_t *pstate, const idlc_generator_config_t
     return IDL_RETCODE_UNSUPPORTED;
   }
   allocation_failed = invalid_value = false;
-  idl_retcode_t rc = unique_names(pstate->root) ? IDL_RETCODE_OK : IDL_RETCODE_SEMANTIC_ERROR;
+  idl_retcode_t rc = unique_names(pstate->root) ? check_topic_keys(pstate, pstate->root) : IDL_RETCODE_SEMANTIC_ERROR;
   struct declarations list = {0};
   if (rc == IDL_RETCODE_OK && !collect_declarations(pstate->root, &list)) rc = IDL_RETCODE_NO_MEMORY;
   /* Reject a schema before writing any of its classes. */
@@ -1710,7 +1822,7 @@ idl_retcode_t generate(const idl_pstate_t *pstate, const idlc_generator_config_t
     if (!validate_annotations(list.items[i])) rc = IDL_RETCODE_UNSUPPORTED;
   }
   if (rc == IDL_RETCODE_OK) rc = check_constants(&list);
-  if (rc == IDL_RETCODE_OK) rc = check_references(pstate, &list);
+  if (rc == IDL_RETCODE_OK) rc = check_references(&list);
   if (rc == IDL_RETCODE_OK) rc = emit_constants(pstate, config, &list);
   if (rc == IDL_RETCODE_OK) rc = emit_packages(pstate, config, &list);
   free(list.items);

@@ -55,6 +55,30 @@ module Literals {
     string text;
   };
   @final struct ExternalKey { @key @external Corner linked; string text; };
+  // Every place where an external structure or union can be without a value.
+  @final union ExternalPart switch (@key long) { case 1: @external Corner corner; default: long number; };
+  @final struct ExternalParts {
+    @key long id; @key @external ExternalPart choice; @key @external ExternalKey nested; @external Corner extra; @external Corner pair[2]; ExternalPart plain;
+  };
+  // Keys that are read back: a union that changes its member, an inherited key, collections and implicit keys.
+  @final union KeyChoice switch (@key long) { case 1: string text; case 2: sequence<long> numbers; case 3: long long wide; };
+  @mutable union MutableChoice switch (@key long) { case 1: string text; default: long number; };
+  @appendable struct KeyBase { @key long id; string note; };
+  @final struct KeyOwner { @key KeyBase base; }; // The same serialized key as its member.
+  @appendable struct KeyDerived : KeyBase { };
+  @final struct KeyPoint { long x; long y; };
+  @mutable struct KeyParts {
+    string before; @key KeyChoice choice; @key MutableChoice other; @key KeyDerived derived; @key Corner corners[2][2];
+    @key KeyChoice choices[2]; @key sequence<Corner> list; @key KeyPoint point; @key string name; long after;
+  };
+  @final struct Bounded { @min(1) @max(5) long numbers[3]; @max(4000000000) unsigned long grid[2][2]; @min(0.5) float ratios[2]; @optional @max(200) octet maybe[2]; };
+  @final union BoundedChoice switch (long) { case 1: @max(5) long numbers[2]; default: string text; };
+  // Key operations must not need the members outside the key.
+  @final struct Spot { long x; };
+  @final struct Tagged { @key long id; @external Spot tag; };
+  @final struct Sensor { @key long id; @external Spot location; @key sequence<Tagged> items; };
+  @final struct DeviceBase { @key long id; @external Spot location; };
+  @final struct Device : DeviceBase { @external Spot home; };
   // Unsigned storage: every width, through typedefs, inheritance and external members.
   typedef unsigned long long Total;
   @final struct Counters { octet a; uint8 b; unsigned short c; unsigned long d; Total e; long negative; @external @default(1) unsigned long boxed; };
@@ -65,6 +89,12 @@ module Literals {
     case 0: case 2147483647: unsigned short raw;
     case 5: @java_mapping(promote_integer_width=TRUE) unsigned long number;
   };
+  // The discriminator is not a key, the whole union is part of it.
+  @final union Plain switch (long) { case 1: long number; default: string text; };
+  @final struct PlainKey { @key Plain part; @key Plain pair[2]; string text; };
+  // A key structure with a member outside the key.
+  @final struct Extra { @key long id; long note; };
+  @final struct Wrapper { string text; @key Extra inner; };
   const Level FAVOURITE = HIGH;
   const Permissions EVERYTHING = READ | WRITE | ADMIN;
   const octet MASK = 0xf0;
@@ -89,3 +119,10 @@ module LITERALS_MAPPED {
 // The constants of all blocks of a module belong to one class.
 module Reopened { const long FIRST = 1; module Inner { const long THIRD = 3; }; };
 module Reopened { const long SECOND = 2; module Inner { const long FOURTH = 4; }; };
+// Only the key of a topic type must be usable by the core: Inner is not part of the key of T.
+module nested_derived {
+  @final struct Base { @key long x; };
+  @final struct Derived : Base { long z; };
+  @nested @final struct Inner { @key Derived d; };
+  @final struct T { @key long id; Inner i; };
+};

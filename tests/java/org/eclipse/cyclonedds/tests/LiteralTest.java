@@ -18,7 +18,7 @@ import java.util.function.Consumer;
 import literals_mapped.*;
 import org.eclipse.cyclonedds.core.cdr.*;
 import org.eclipse.cyclonedds.topic.TypeSupport;
-import org.omg.dds.core.ServiceEnvironment;
+import org.omg.dds.core.*;
 import org.omg.dds.domain.DomainParticipantFactory;
 
 /** Values emitted by the IDL compiler: defaults, range bounds, union labels, constants and key copies. */
@@ -127,10 +127,224 @@ public final class LiteralTest {
             var external = externalWriter.registerInstance(new ExternalKey(new Corner(9, 1), "original"));
             var target = new ExternalKey(new Corner(0, 3), "kept");
             assert externalWriter.getKeyValue(target, external) == target && target.get_linked().equals(new Corner(9, 3)) && target.get_text().equals("kept");
+            // A new holder has no value for external members.
+            assert externalWriter.getKeyValue(external).get_linked().equals(new Corner(9, 0));
+            target = new ExternalKey(null, "kept");
+            assert externalWriter.getKeyValue(target, external) == target && target.get_linked().equals(new Corner(9, 0)) && target.get_text().equals("kept");
+            Checks.rejects(NullPointerException.class, () -> externalWriter.lookupInstance(new ExternalKey()));
+            // Only the key fields of the holder matter: it can hold a value that cannot be written.
+            assert externalWriter.getKeyValue(new ExternalKey(null, ""), external).get_text().isEmpty();
+        }
+    }
+    private static InstanceHandle received(org.omg.dds.sub.DataReader<?> reader) throws Exception {
+        for (int i = 0; i < 500; i++) {
+            try (var samples = reader.read()) { if (samples.hasNext()) return samples.next().getInstanceHandle().immutableCopy(); }
+            Thread.sleep(10);
+        }
+        throw new AssertionError("No sample");
+    }
+    /** Reads keys back through a live writer and reader. */
+    private static void liveKeys() throws Exception {
+        var env = ServiceEnvironment.createInstance(LiteralTest.class.getClassLoader());
+        try (var participant = DomainParticipantFactory.getInstance(env).createParticipant(115); var publisher = participant.createPublisher(); var subscriber = participant.createSubscriber();
+             var topic = participant.createTopic("ExternalParts", ExternalParts.class); var writer = publisher.createDataWriter(topic); var reader = subscriber.createDataReader(topic)) {
+            var choice = new ExternalPart(); choice.set_corner(new Corner(1, 2));
+            var pair = new Corner[]{new Corner(5, 6), new Corner(7, 8)}; var plain = new ExternalPart(); plain.set_number(4, 9);
+            var handle = writer.registerInstance(new ExternalParts(3, choice, new ExternalKey(new Corner(4, 5), "text"), new Corner(6, 7), pair, plain));
+            var key = writer.getKeyValue(handle);
+            assert key.get_id() == 3 && key.get_choice().get_discriminator() == 1 && key.get_nested().get_linked().get_x() == 4;
+            assert key.get_extra() == null && key.get_pair() == null && key.get_plain().equals(new ExternalPart());
+            writer.write(new ExternalParts(3, choice, new ExternalKey(new Corner(4, 5), "text"), new Corner(6, 7), pair, plain), handle);
+            assert reader.getKeyValue(new ExternalParts(), received(reader)).equals(key);
+        }
+        try (var participant = DomainParticipantFactory.getInstance(env).createParticipant(115); var publisher = participant.createPublisher(); var subscriber = participant.createSubscriber();
+             var topic = participant.createTopic("KeyParts", KeyParts.class); var writer = publisher.createDataWriter(topic); var reader = subscriber.createDataReader(topic)) {
+            var handle = writer.registerInstance(filledParts());
+            writer.write(filledParts(), handle);
+            var received = received(reader);
+            for (int i = 0; i < 50; i++) { keyParts(holder -> writer.getKeyValue(holder, handle)); keyParts(holder -> reader.getKeyValue(holder, received)); }
+            assert writer.lookupInstance(writer.getKeyValue(handle)).equals(handle);
+        }
+        // Topics with equal serialized keys share their instances, also if one type is final and the other appendable.
+        try (var participant = DomainParticipantFactory.getInstance(env).createParticipant(115); var publisher = participant.createPublisher();
+             var base = participant.createTopic("KeyBase", KeyBase.class); var owner = participant.createTopic("KeyOwner", KeyOwner.class);
+             var bases = publisher.createDataWriter(base); var owners = publisher.createDataWriter(owner)) {
+            var key = new KeyBase(5, "");
+            var first = bases.registerInstance(key); var second = owners.registerInstance(new KeyOwner(key));
+            assert bases.getKeyValue(first).equals(key) && owners.getKeyValue(second).get_base().equals(key);
+        }
+    }
+    /** Only the key identifies an instance, so a key holder is accepted although its other external members are null. */
+    private static void keyOperations() throws Exception {
+        var spot = new Spot(1);
+        var tagged = new Tagged(); tagged.set_id(2); tagged.set_tag(spot);
+        var sensor = new Sensor(); sensor.set_id(3); sensor.set_location(spot); sensor.set_items(new java.util.ArrayList<>(java.util.List.of(tagged)));
+        keyOperations(Sensor.class, sensor);
+        var device = new Device(); device.set_id(4); device.set_location(spot); device.set_home(spot);
+        keyOperations(Device.class, device);
+        var corner = new Corner(1, 2); var part = new ExternalPart(); part.set_corner(corner);
+        keyOperations(ExternalParts.class, new ExternalParts(3, part, new ExternalKey(corner, "text"), corner, new Corner[]{corner, corner}, part));
+    }
+    private static <T> void keyOperations(Class<T> type, T value) throws Exception {
+        var env = ServiceEnvironment.createInstance(LiteralTest.class.getClassLoader());
+        try (var participant = DomainParticipantFactory.getInstance(env).createParticipant(115); var publisher = participant.createPublisher(); var subscriber = participant.createSubscriber();
+             var topic = participant.createTopic("KeyOperations" + type.getSimpleName(), type); var writer = publisher.createDataWriter(topic); var reader = subscriber.createDataReader(topic)) {
+            var handle = writer.registerInstance(value);
+            var key = writer.getKeyValue(handle);
+            assert writer.lookupInstance(key).equals(handle) && writer.registerInstance(key).equals(handle) : key;
+            writer.write(value, handle);
+            var received = received(reader);
+            assert reader.lookupInstance(reader.getKeyValue(type.getConstructor().newInstance(), received)).equals(received) : key;
+            writer.dispose(InstanceHandle.nilHandle(env), key);
+            writer.dispose(handle, key);
+            writer.unregisterInstance(handle, key);
+        }
+    }
+    private static KeyChoice text(String value) { var choice = new KeyChoice(); choice.set_text(value); return choice; }
+    private static KeyChoice wide(long value) { var choice = new KeyChoice(); choice.set_wide(value); return choice; }
+    private static KeyParts filledParts() {
+        var numbers = new KeyChoice(); var values = new org.eclipse.cyclonedds.type.seq.IntegerSequence(); values.add(7); numbers.set_numbers(values);
+        var other = new MutableChoice(); other.set_text("other");
+        var derived = new KeyDerived(); derived.set_id(21); derived.set_note("note");
+        return new KeyParts("before", text("text"), other, derived, new Corner[][]{{new Corner(1, 10), new Corner(2, 20)}, {new Corner(3, 30), new Corner(4, 40)}},
+            new KeyChoice[]{numbers, text("second")}, new java.util.ArrayList<>(java.util.List.of(new Corner(5, 50))), new KeyPoint(8, 9), "name", 99);
+    }
+    /** The native library must not interpret the content of a holder: a union member of it can differ from the one in the key. */
+    private static void keyParts(java.util.function.UnaryOperator<KeyParts> keys) {
+        var value = keys.apply(new KeyParts());
+        assert value.get_choice().get_discriminator() == 1 && value.get_choice().get_text().isEmpty() && value.get_other().get_text().isEmpty() : value;
+        assert value.get_derived().get_id() == 21 && value.get_derived().get_note().isEmpty() : value;
+        assert value.get_corners()[1][1].equals(new Corner(4, 0)) && value.get_corners()[0][1].equals(new Corner(2, 0)) : value;
+        assert value.get_choices()[0].get_numbers().isEmpty() && value.get_choices()[1].get_discriminator() == 1 : value;
+        assert value.get_list().equals(java.util.List.of(new Corner(5, 0))) && value.get_point().equals(new KeyPoint(8, 9)) : value;
+        assert value.get_name().equals("name") && value.get_before().isEmpty() && value.get_after() == 0 : value;
+        // Everything outside the key stays, also the value of a union with the same discriminator.
+        var holder = filledParts(); holder.set_choice(wide(0x4141414141414141L)); holder.set_choices(new KeyChoice[]{wide(-1), text("kept")});
+        holder.get_derived().set_id(0); holder.get_corners()[1][0].set_x(0); holder.set_name("");
+        assert keys.apply(holder) == holder && holder.get_choice().get_text().isEmpty() && holder.get_choices()[0].get_numbers().isEmpty() : holder;
+        assert holder.get_choices()[1].get_text().equals("kept") && holder.get_other().get_text().equals("other") : holder;
+        assert holder.get_derived().get_id() == 21 && holder.get_derived().get_note().equals("note") : holder;
+        assert holder.get_corners()[1][0].equals(new Corner(3, 30)) && holder.get_before().equals("before") && holder.get_after() == 99 && holder.get_name().equals("name") : holder;
+    }
+    /** The bounds of an array apply to every element. */
+    private static void arrayBounds() {
+        var value = new Bounded();
+        value.set_numbers(new int[]{1, 3, 5}); value.set_grid(new int[][]{{0, 1}, {2, (int) 4000000000L}}); value.set_ratios(new float[]{0.5f, 1}); value.set_maybe(null); value.set_maybe(new byte[]{0, (byte) 200});
+        roundtrip(Bounded.codec(), value);
+        Checks.rejects(IllegalArgumentException.class, () -> value.set_numbers(new int[]{1, 2, 6})); Checks.rejects(IllegalArgumentException.class, () -> value.set_numbers(new int[]{0, 2, 3}));
+        Checks.rejects(IllegalArgumentException.class, () -> value.set_grid(new int[][]{{0, 0}, {-1, 0}})); Checks.rejects(IllegalArgumentException.class, () -> value.set_ratios(new float[]{1, Float.NaN}));
+        Checks.rejects(IllegalArgumentException.class, () -> value.set_maybe(new byte[]{0, (byte) 201}));
+        var choice = new BoundedChoice(); choice.set_numbers(new int[]{5, 5}); Checks.rejects(IllegalArgumentException.class, () -> choice.set_numbers(new int[]{5, 6}));
+    }
+    private static Plain number(int value) { var plain = new Plain(); plain.set_number(value); return plain; }
+    private static PlainKey plain(int value, String text) { return new PlainKey(number(value), new Plain[]{number(value), number(value)}, text); }
+    /** getKeyValue keeps the value of a union in the key, also if its discriminator has no @key. */
+    private static void unionKeys() throws Exception {
+        var env = ServiceEnvironment.createInstance(LiteralTest.class.getClassLoader());
+        try (var participant = DomainParticipantFactory.getInstance(env).createParticipant(116); var publisher = participant.createPublisher();
+             var topic = participant.createTopic("PlainKeys", PlainKey.class); var writer = publisher.createDataWriter(topic)) {
+            var handle = writer.registerInstance(plain(42, "original"));
+            assert writer.getKeyValue(plain(42, "kept"), handle).equals(plain(42, "kept"));
+        }
+    }
+    private static void derivedKeylist() throws Exception {
+        var env = ServiceEnvironment.createInstance(LiteralTest.class.getClassLoader());
+        try (var participant = DomainParticipantFactory.getInstance(env).createParticipant(116); var publisher = participant.createPublisher();
+             var topic = participant.createTopic("DerivedKeys", keylist.Derived.class); var writer = publisher.createDataWriter(topic)) {
+            var handle = writer.registerInstance(new keylist.Derived(new keylist.Base(1), 5));
+            assert writer.lookupInstance(new keylist.Derived(new keylist.Base(2), 5)).equals(handle);
+            assert writer.getKeyValue(handle).get_y() == 5;
+        }
+    }
+    /** A structure that is not part of a key can contain a derived structure with every core. */
+    private static void derivedOutsideKey() throws Exception {
+        var env = ServiceEnvironment.createInstance(LiteralTest.class.getClassLoader());
+        try (var participant = DomainParticipantFactory.getInstance(env).createParticipant(116); var publisher = participant.createPublisher();
+             var topic = participant.createTopic("DerivedOutsideKey", nested_derived.T.class); var writer = publisher.createDataWriter(topic)) {
+            var value = new nested_derived.T();
+            var handle = writer.registerInstance(value);
+            writer.write(value, handle);
+            var other = new nested_derived.T(); other.set_i(new nested_derived.Inner(new nested_derived.Derived(new nested_derived.Base(1), 2)));
+            assert writer.lookupInstance(other).equals(handle);
+        }
+        // A topic of the nested type itself needs a newer core.
+        if (LiteralTest.class.getClassLoader().getResource("nested_keylist/T.class") != null) nested_derived.Inner.typeSupport();
+        else Checks.rejects(UnsupportedOperationException.class, () -> nested_derived.Inner.typeSupport());
+    }
+    /** A keylist leaves the members of the base out of the key, also inside another structure. Needs a newer core. */
+    private static void nestedKeylist() throws Exception {
+        Class<?> type;
+        try { type = Class.forName("nested_keylist.T"); }
+        catch (ClassNotFoundException e) { return; }
+        nestedKeylist(type);
+    }
+    private static <T> void nestedKeylist(Class<T> type) throws Exception {
+        var base = Class.forName("nested_keylist.Base"); var derived = Class.forName("nested_keylist.Derived");
+        java.util.function.BiFunction<Integer,Integer,T> make = (x, y) -> {
+            try {
+                Object d = derived.getConstructor(base, int.class).newInstance(base.getConstructor(int.class).newInstance(x), y);
+                return type.getConstructor(derived, int.class).newInstance(d, 0);
+            } catch (ReflectiveOperationException e) { throw new AssertionError(e); }
+        };
+        var env = ServiceEnvironment.createInstance(LiteralTest.class.getClassLoader());
+        try (var participant = DomainParticipantFactory.getInstance(env).createParticipant(116); var publisher = participant.createPublisher();
+             var subscriber = participant.createSubscriber(); var topic = participant.createTopic("NestedKeylist", type);
+             var reader = subscriber.createDataReader(topic); var writer = publisher.createDataWriter(topic)) {
+            var five = writer.registerInstance(make.apply(1, 5));
+            var one = writer.registerInstance(make.apply(1, 1));
+            assert !five.equals(one);
+            assert writer.lookupInstance(make.apply(2, 5)).equals(five);
+            // Only y is copied into the holder.
+            T holder = writer.getKeyValue(make.apply(7, 0), five);
+            assert holder.equals(make.apply(7, 5)) : holder;
+            writer.write(make.apply(1, 5), five); writer.write(make.apply(1, 1), one);
+            writer.dispose(InstanceHandle.nilHandle(env), make.apply(1, 5));
+            assert reader.lookupInstance(make.apply(3, 5)).equals(five);
+            int disposed = 0;
+            try (var samples = reader.take()) {
+                while (samples.hasNext()) {
+                    var sample = samples.next();
+                    if (sample.getInstanceState() != org.omg.dds.sub.InstanceState.NOT_ALIVE_DISPOSED) continue;
+                    assert sample.getInstanceHandle().equals(five);
+                    disposed++;
+                }
+            }
+            assert disposed > 0;
+        }
+    }
+    /** A type as it was generated before serialized keys existed, around a newly generated one. */
+    public static final class Older {
+        Extra inner = new Extra(); String text = "";
+        public static TypeSupport<Older> typeSupport() {
+            var generated = Wrapper.typeSupport();
+            return new TypeSupport<>(generated.typeName(), true, generated.typeInformation(), generated.typeMapping(), new TypeSupport.Codec<>() {
+                public void write(CdrWriter w, Older value) {
+                    int end = w.beginType(0); w.writeString(value.text); Extra.codec().write(w, value.inner); w.endType(end);
+                }
+                public Older read(CdrReader r) {
+                    int end = r.beginType(0); var value = new Older(); value.text = r.readString(); value.inner = Extra.codec().read(r); r.endType(end); return value;
+                }
+                public void copyKeys(Older target, Older source) { target.inner = source.inner; }
+            });
+        }
+    }
+    private static void olderCodecs() throws Exception {
+        var env = ServiceEnvironment.createInstance(LiteralTest.class.getClassLoader());
+        try (var participant = DomainParticipantFactory.getInstance(env).createParticipant(116); var publisher = participant.createPublisher();
+             var topic = participant.createTopic("OlderCodecs", Older.class); var writer = publisher.createDataWriter(topic)) {
+            var value = new Older(); value.inner = new Extra(7, 1); value.text = "text";
+            var handle = writer.registerInstance(value);
+            var other = new Older(); other.inner = new Extra(7, 2);
+            assert writer.lookupInstance(other).equals(handle);
+            var third = new Older(); third.inner = new Extra(8, 1); third.text = "text";
+            assert !writer.registerInstance(third).equals(handle);
+            writer.dispose(handle, value);
+            // The older codec cannot read a serialized key.
+            Checks.rejects(IllegalStateException.class, () -> writer.getKeyValue(handle));
         }
     }
     public static void main(String[] args) throws Exception {
-        structure(); unions(); constants(); mapped(); keyCopies();
+        structure(); unions(); constants(); mapped(); keyCopies(); liveKeys(); keyOperations(); arrayBounds(); unionKeys(); derivedKeylist(); derivedOutsideKey(); nestedKeylist(); olderCodecs();
         System.out.println("IDL literals: defaults, ranges, union labels, constants and key copies passed");
     }
 }

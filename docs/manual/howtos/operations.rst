@@ -63,12 +63,14 @@ sensitive.
   index: ``position.x``, ``path[0].x``, ``grid[1][2]``.
 * Literals: integers (also ``0x1F``), decimals, ``TRUE``, ``FALSE``, strings, always in
   single quotes, with ``''`` for a quote, enumerators, and ``%n`` parameters.
-  A parameter value does not need quotes: next to a string it is always text.
+  A parameter value does not need quotes: next to a string or a ``char`` field it is
+  always text, also if it looks like a number.
 * Comparisons: ``= != <> < <= > >=``, ``BETWEEN``, ``IN``, ``LIKE`` with the wildcards
   ``%`` and ``_``, combined with ``AND``, ``OR``, ``NOT`` and parentheses.
 
 Enumerations compare by their IDL value, with enumerators of their own type or with
-integers.
+integers. Earlier versions compared them by name, so that ``<``, ``>`` and ``BETWEEN``
+on an enumeration can give other results than before.
 
 The following SQL is an extension. Other DDS implementations may not accept it:
 
@@ -77,6 +79,10 @@ The following SQL is an extension. Other DDS implementations may not accept it:
 * ``ABS(n)``, ``MOD(a, b)`` for integers, ``UPPER(s)``, ``LOWER(s)``, ``CHAR_LENGTH(s)`` and
   ``CARDINALITY(c)``, the number of elements in an array or a sequence.
 * ``IS NULL`` and ``IS NOT NULL``, ``LIKE ... ESCAPE '!'``, and boolean fields as conditions.
+* ``!=``, the standard spelling being ``<>``, ``IN``, ``NOT IN``, ``NOT LIKE``, the
+  literals ``TRUE`` and ``FALSE``, and an ``L`` suffix on integers.
+* Comparisons without a field on either side, and fields or expressions as the bounds of
+  ``BETWEEN``.
 
 .. code-block:: sql
 
@@ -159,8 +165,8 @@ marking unrelated samples as read.
    Message holder = new Message(0, "keep this non-key field");
    writer.getKeyValue(holder, instance); // Updates key fields, preserves other values.
 
-Readers expose the holder overload of ``getKeyValue``. Both use the native
-instance table and CDR descriptor, including composite/nested keys, appendable
+Readers expose the holder overload of ``getKeyValue``. Both read the key from
+the native instance table and decode it in Java, including composite/nested keys, appendable
 structures, keyed union discriminators and keys after non-key fields. Generated
 key-copy methods preserve non-key holder values; regenerate types built with an
 older backend before using this operation. They do not retain an application-side sample cache. Nil or
