@@ -40,7 +40,11 @@ final class CycloneTypeSupport<T> extends TypeSupport<T> {
         builtinKind = 0; builtinCodec = null;
         try {
             java.lang.reflect.Method factory;
-            try { factory = type.getDeclaredMethod("$typeSupport$" + type.getSimpleName()); }
+            // The generator numbers the method of a type whose bases have the same name in other packages.
+            long bases = 0;
+            for (Class<?> base = type.getSuperclass(); base != null; base = base.getSuperclass())
+                if (base.getSimpleName().equals(type.getSimpleName())) bases++;
+            try { factory = type.getDeclaredMethod("$typeSupport$" + type.getSimpleName() + (bases == 0 ? "" : "$" + bases)); }
             catch (NoSuchMethodException oldGenerator) { factory = type.getDeclaredMethod("typeSupport"); }
             Object generated = factory.invoke(null);
             if (!(generated instanceof org.eclipse.cyclonedds.topic.TypeSupport<?>))

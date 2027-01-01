@@ -160,3 +160,11 @@ module holder5 { @final struct blocks { long x; }; };
 module holder6 { @final struct blocks { long x; }; };
 module holder7 { @final struct blocks { long x; }; };
 module holder8 { @final struct blocks { long x; }; };
+
+// A structure can have the name of its base in another module, and an enum value the name of a generated parameter.
+module version1 { @final struct Status { @key long id; }; enum Kind { NONE, value }; };
+module version2 { @final struct Status : ::version1::Status { long extra; }; };
+module version3 {
+  @final struct Status : ::version2::Status { ::version1::Kind kind; };
+  @final struct Report { ::version2::Status previous; Status current; };
+};

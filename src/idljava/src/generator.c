@@ -202,6 +202,23 @@ static const char *primitive(const void *type, bool method) {
   }
 }
 
+/* The number of bases with the same Java name, which are in other packages. Static methods named after the type would
+   hide theirs with an incompatible return type, so their names get this number. CycloneTypeSupport does the same. */
+static size_t same_named_bases(const void *type) {
+  size_t count = 0;
+  if (!idl_is_struct(type)) return count;
+  for (const idl_struct_t *s = type; s->inherit_spec;) {
+    s = resolved(s->inherit_spec->base);
+    if (strcmp(mapped_name(s), mapped_name(type)) == 0) count++;
+  }
+  return count;
+}
+static void emit_helper_name(FILE *out, const char *kind, const void *type) {
+  const size_t bases = same_named_bases(type);
+  fprintf(out, "$%s$%s", kind, mapped_name(type));
+  if (bases) fprintf(out, "$%zu", bases);
+}
+
 static const char *sequence_name(const void *spec) {
   const char *method = primitive(resolved(spec), true);
   if (strcmp(method, "Wchar") == 0) return "Char";
@@ -309,7 +326,10 @@ static void emit_codec(FILE *out, const void *spec) {
       else emit_default(out, type);
       fputc(')', out);
     }
-    else fprintf(out, "org.eclipse.cyclonedds.core.cdr.CdrCodecs.lazy(%s::$codec$%s)", scoped, mapped_name(type));
+    else {
+      fprintf(out, "org.eclipse.cyclonedds.core.cdr.CdrCodecs.lazy(%s::", scoped);
+      emit_helper_name(out, "codec", type); fputc(')', out);
+    }
     free(scoped);
   }
   if (custom_string) fprintf(out, ", %s::new, java.lang.Object::toString)", string_type());
@@ -975,7 +995,9 @@ static idl_retcode_t emit_struct(FILE *out, const idl_pstate_t *pstate, const id
     ? "throw new java.lang.UnsupportedOperationException(\"This Cyclone DDS core cannot create a topic with a derived structure in its key\");"
     : "return $TYPE;";
   fprintf(out, "    public static org.eclipse.cyclonedds.topic.TypeSupport.Codec<%s> codec(%s... unused) { return $CODEC; }\n    public static org.eclipse.cyclonedds.topic.TypeSupport<%s> typeSupport(%s... unused) { %s }\n", name, name, name, name, topic_type);
-  fprintf(out, "    public static org.eclipse.cyclonedds.topic.TypeSupport.Codec<%s> $codec$%s() { return $CODEC; }\n    public static org.eclipse.cyclonedds.topic.TypeSupport<%s> $typeSupport$%s() { %s }\n", name, name, name, name, topic_type);
+  fprintf(out, "    public static org.eclipse.cyclonedds.topic.TypeSupport.Codec<%s> ", name); emit_helper_name(out, "codec", node);
+  fprintf(out, "() { return $CODEC; }\n    public static org.eclipse.cyclonedds.topic.TypeSupport<%s> ", name); emit_helper_name(out, "typeSupport", node);
+  fprintf(out, "() { %s }\n", topic_type);
   emit_verbatim(out, &node->node, "END_DECLARATION");
   fputs("}\n", out);
   free(dds_name); free(blobs.typeinfo); free(blobs.typemap); return IDL_RETCODE_OK;
@@ -1012,10 +1034,10 @@ static idl_retcode_t emit_enum(FILE *out, const idl_enum_t *node) {
     if (strcmp(mapped_name(e), idl_identifier(e)) != 0) { fputs("    @org.eclipse.cyclonedds.topic.IdlName(", out); java_string(out, idl_identifier(e)); fputs(")\n", out); }
     fprintf(out, "    %s(%"PRId32")%s\n", mapped_name(e), e->value.value, e->node.next ? "," : ";");
   }
-  fprintf(out, "    private final int $value;\n    %s(int value) { this.$value = value; }\n    public int getValue() { return $value; }\n    public int value() { return getValue(); }\n    public static %s valueOf(int value) {\n        return switch (value) {\n", name, name);
+  fprintf(out, "    private final int $value;\n    %s(int value) { this.$value = value; }\n    public int getValue() { return $value; }\n    public int value() { return getValue(); }\n    public static %s valueOf(int $value) {\n        return switch ($value) {\n", name, name);
   for (const idl_enumerator_t *e = node->enumerators; e; e = (const idl_enumerator_t *) e->node.next)
     fprintf(out, "            case %"PRId32" -> %s;\n", e->value.value, mapped_name(e));
-  fprintf(out, "            default -> throw new IllegalArgumentException(\"Invalid IDL enum value: \" + value);\n        };\n    }\n    public static %s fromValue(int value) { return valueOf(value); }\n}\n", name);
+  fprintf(out, "            default -> throw new IllegalArgumentException(\"Invalid IDL enum value: \" + $value);\n        };\n    }\n    public static %s fromValue(int value) { return valueOf(value); }\n}\n", name);
   return IDL_RETCODE_OK;
 }
 
