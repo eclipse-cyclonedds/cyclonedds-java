@@ -340,7 +340,7 @@ if(BUILD_TESTING)
   set_tests_properties(qos-xml PROPERTIES SKIP_REGULAR_EXPRESSION "XML QoS provider disabled in this core build")
   get_test_property(qos-interop ENVIRONMENT QOS_TEST_ENVIRONMENT)
   set_tests_properties(qos-extensions PROPERTIES ENVIRONMENT "${QOS_TEST_ENVIRONMENT}")
-  foreach(operation_test Operations Listener QosBehavior Entity)
+  foreach(operation_test Operations Listener QosBehavior Entity DiscoveryRead Misuse)
     string(TOLOWER "${operation_test}" operation_name)
     add_test(NAME "omg-${operation_name}" COMMAND ${Java_JAVA_EXECUTABLE} -ea -Xcheck:jni
       "-Dorg.omg.dds.serviceClassName=org.eclipse.cyclonedds.omg.CycloneServiceEnvironment"

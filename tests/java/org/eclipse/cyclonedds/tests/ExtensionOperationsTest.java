@@ -21,6 +21,7 @@ import org.omg.dds.core.policy.PolicyFactory;
 import org.omg.dds.domain.DomainParticipantFactory;
 import org.omg.dds.pub.DataWriter;
 import org.omg.dds.sub.*;
+import org.omg.dds.topic.*;
 
 /** Write-dispose, argument checks of the Cyclone extensions and exhaustion of the native query trampolines. */
 public final class ExtensionOperationsTest {
@@ -59,6 +60,19 @@ public final class ExtensionOperationsTest {
             }
         }
         assert reader.select().take(null).size() == 1;
+        // A sample without data is returned without asking the predicate.
+        try (var query = CycloneEntities.createQueryCondition(reader, message -> message.get_id() == 5)) {
+            writer.dispose(writer.lookupInstance(new Message(5, ""))); writer.waitForAcknowledgments(5, TimeUnit.SECONDS);
+            var samples = CycloneEntities.take(reader, query, 10);
+            assert samples.size() == 1 && samples.get(0).getData() == null;
+            assert samples.get(0).getInstanceState() == InstanceState.NOT_ALIVE_DISPOSED;
+        }
+        var subscriber = reader.getParent(); var participant = subscriber.getParent();
+        assert CycloneEntities.getNativeQos((Topic<Message>) reader.getTopicDescription()) instanceof TopicQos;
+        assert CycloneEntities.getNativeQos(subscriber) instanceof SubscriberQos;
+        DataReader<PublicationBuiltinTopicData> publications = participant.getBuiltinSubscriber().lookupDataReader("DCPSPublication");
+        Checks.rejects(UnsupportedOperationException.class, () -> CycloneEntities.createQueryCondition(publications, data -> true));
+        publications.close();
     }
     private static void queryLimit(DataWriter<Message> writer, DataReader<Message> reader, DataReader<Message> second) throws Exception {
         var queries = new ArrayList<QueryCondition<Message>>();
