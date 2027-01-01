@@ -168,3 +168,6 @@ module version3 {
   @final struct Status : ::version2::Status { ::version1::Kind kind; };
   @final struct Report { ::version2::Status previous; Status current; };
 };
+// Java's own Object is the base of every class, but not one that the generator counts.
+module object1 { @final struct Object { @key long id; }; };
+module object2 { @final struct Object : ::object1::Object { long extra; }; };

@@ -42,7 +42,7 @@ final class CycloneTypeSupport<T> extends TypeSupport<T> {
             java.lang.reflect.Method factory;
             // The generator numbers the method of a type whose bases have the same name in other packages.
             long bases = 0;
-            for (Class<?> base = type.getSuperclass(); base != null; base = base.getSuperclass())
+            for (Class<?> base = type.getSuperclass(); base != null && base != Object.class; base = base.getSuperclass())
                 if (base.getSimpleName().equals(type.getSimpleName())) bases++;
             try { factory = type.getDeclaredMethod("$typeSupport$" + type.getSimpleName() + (bases == 0 ? "" : "$" + bases)); }
             catch (NoSuchMethodException oldGenerator) { factory = type.getDeclaredMethod("typeSupport"); }

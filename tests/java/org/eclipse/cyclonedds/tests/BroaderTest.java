@@ -216,6 +216,8 @@ public final class BroaderTest {
             peer = new ProcessBuilder(args[0], "" + count, "" + version, peerNames.toString()).inheritIO().start();
             // The provider finds the type support of a type that is named like its base.
             try (var named = p.createTopic("SameNamedBase", version3.Status.class)) { assert named.getTypeName().equals("version3::Status"); }
+            try (var named = p.createTopic("NamedObject", object1.Object.class)) { assert named.getTypeName().equals("object1::Object"); }
+            try (var named = p.createTopic("DerivedObject", object2.Object.class)) { assert named.getTypeName().equals("object2::Object"); }
             try (var keyed = p.createTopic("MutableDerivedKeys", DerivedM.class); var writer = pub.createDataWriter(keyed)) {
                 var instance = writer.registerInstance(derivedM);
                 var holder = new DerivedM(new BaseM(0), "retained non-key");
