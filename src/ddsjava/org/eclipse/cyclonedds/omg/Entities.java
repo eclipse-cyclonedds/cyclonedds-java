@@ -271,9 +271,6 @@ final class Entities {
                             ((ModifiableInstanceHandle) args[0]).copyFrom(result); yield args[0];
                         }
                         case "dispose", "unregisterInstance" -> { dispose(args, op.equals("unregisterInstance")); yield null; }
-                        case "waitForAcknowledgments" -> {
-                            Native.waitForAcks(handle, duration(args)); yield null;
-                        }
                         case "getMatchedSubscriptions", "getMatchedPublications" -> {
                             Set<InstanceHandle> handles = new LinkedHashSet<>();
                             for (long value : Native.matchedHandles(handle, kind == Kind.WRITER))
