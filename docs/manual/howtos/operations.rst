@@ -232,7 +232,8 @@ liveliness and publication/subscription matches. Native reads/listener delivery
 reset change counters according to the core's status behavior. The core exposes
 the last incompatible policy ID, but not the full per-policy counter sequence:
 ``getLastPolicyClass()`` works, while incompatible-QoS ``getPolicies()`` explicitly
-throws ``UnsupportedOperationException``.
+throws ``UnsupportedOperationException``. The core does not detect inconsistent topics:
+``onInconsistentTopic`` is never called, and the count of that status stays zero.
 
 Discovery and matched endpoint information
 -------------------------------------------
