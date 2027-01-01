@@ -158,6 +158,26 @@ public final class OmgListenerTest {
                      }), Set.of(SampleRejectedStatus.class))) {
                 writer.write(new Message(21, "first instance")); writer.write(new Message(22, "instance limit")); await(rejected);
             }
+            // With source ordering, a sample that is older than the last one of its instance is lost.
+            var sampleLost = new CountDownLatch(1);
+            var sampleLostStatus = new AtomicReference<SampleLostStatus>();
+            var sourceOrder = policy.DestinationOrder().withSourceTimestamp();
+            try (var writer = publisher.createDataWriter(topic, publisher.getDefaultDataWriterQos().withPolicy(sourceOrder));
+                 DataReader<Message> reader = subscriber.createDataReader(topic, subscriber.getDefaultDataReaderQos().withPolicy(sourceOrder),
+                     listener(DataReaderListener.class, (name, event) -> {
+                         if (name.equals("onSampleLost")) {
+                             assert event.getSource() instanceof DataReader<?>;
+                             sampleLostStatus.set(((SampleLostEvent<?>) event).getStatus()); sampleLost.countDown();
+                         }
+                     }), Set.of(SampleLostStatus.class))) {
+                writer.write(new Message(24, "newer"), 20, TimeUnit.SECONDS);
+                assert reader.getSampleLostStatus().getTotalCount() == 0;
+                writer.write(new Message(24, "older"), 10, TimeUnit.SECONDS); await(sampleLost);
+                assert sampleLostStatus.get().getTotalCount() == 1 && sampleLostStatus.get().getTotalCountChange() == 1;
+                assert reader.getSampleLostStatus().getTotalCount() == 1;
+                var kept = reader.select().take(null);
+                assert kept.size() == 1 && kept.get(0).getData().get_text().equals("newer") : kept;
+            }
             var lost = new CountDownLatch(1);
             var alive = new CountDownLatch(1); var notAlive = new CountDownLatch(1);
             try (var writer = publisher.createDataWriter(topic, publisher.getDefaultDataWriterQos().withPolicy(
