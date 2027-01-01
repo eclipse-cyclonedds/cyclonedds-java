@@ -118,19 +118,26 @@ public final class UniversalJar {
         } finally { Files.deleteIfExists(temporary); }
     }
     private static Set<String> difference(Set<String> expected, Set<String> actual) { var missing = new TreeSet<>(expected); missing.removeAll(actual); return missing; }
+    private static IllegalArgumentException usage() {
+        return new IllegalArgumentException("Usage: UniversalJar --kind runtime|compiler --output output.jar --version VERSION --platforms PLATFORM,... [--input-dir DIR] platform.jar...");
+    }
+    private static String value(String[] args, int index) {
+        if (index == args.length) throw usage();
+        return args[index];
+    }
     /** --input-dir consumes CI platform JAR artifacts recursively. */
     public static void main(String[] args) throws IOException {
         Path output = null; String version = null, kind = null; Set<String> required = new TreeSet<>(); List<Path> inputs = new ArrayList<>();
         for (int i = 0; i < args.length; i++) switch (args[i]) {
-            case "--output" -> output = Path.of(args[++i]);
-            case "--kind" -> kind = args[++i];
-            case "--version" -> version = args[++i];
-            case "--platforms" -> required.addAll(List.of(args[++i].split(",")));
-            case "--input-dir" -> { try (var paths = Files.walk(Path.of(args[++i]))) { inputs.addAll(paths.filter(p -> Files.isRegularFile(p) && p.toString().endsWith(".jar")).sorted().toList()); } }
+            case "--output" -> output = Path.of(value(args, ++i));
+            case "--kind" -> kind = value(args, ++i);
+            case "--version" -> version = value(args, ++i);
+            case "--platforms" -> required.addAll(List.of(value(args, ++i).split(",")));
+            case "--input-dir" -> { try (var paths = Files.walk(Path.of(value(args, ++i)))) { inputs.addAll(paths.filter(p -> Files.isRegularFile(p) && p.toString().endsWith(".jar")).sorted().toList()); } }
             default -> inputs.add(Path.of(args[i]));
         }
         if (output == null || version == null || kind == null || required.isEmpty() || inputs.isEmpty())
-            throw new IllegalArgumentException("Usage: UniversalJar --kind runtime|compiler --output output.jar --version VERSION --platforms PLATFORM,... [--input-dir DIR] platform.jar...");
+            throw usage();
         assemble(output, version, kind, required, inputs);
         System.out.println("Universal " + kind + " JAR: " + output + " (required platforms: " + String.join(",", required) + ")");
     }

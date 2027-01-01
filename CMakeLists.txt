@@ -271,7 +271,10 @@ if(BUILD_TESTING)
   add_test(NAME idl-generator COMMAND ${Java_JAVA_EXECUTABLE} -ea
     -cp "${TEST_CP}${CP_SEPARATOR}$<TARGET_PROPERTY:idlc-launcher,JAR_FILE>"
     org.eclipse.cyclonedds.tests.IdlGeneratorTest "${UNIVERSAL_IDLC_JAR}")
-  set_tests_properties(idl-generator PROPERTIES TIMEOUT 60)
+  add_test(NAME build-tools COMMAND ${Java_JAVA_EXECUTABLE} -ea
+    -cp "${TEST_CP}${CP_SEPARATOR}$<TARGET_PROPERTY:idlc-launcher,JAR_FILE>"
+    org.eclipse.cyclonedds.tests.BuildToolsTest)
+  set_tests_properties(idl-generator build-tools PROPERTIES TIMEOUT 60)
   add_test(NAME cdr-transfer COMMAND ${Java_JAVA_EXECUTABLE} -ea -Xcheck:jni
     "-Djava.library.path=$<TARGET_FILE_DIR:cycloneddsjava>" -cp "${TEST_CP}" org.eclipse.cyclonedds.tests.CdrTransferTest)
   foreach(recursive_case optional-self optional-array optional-external external-union mutual-sequence
