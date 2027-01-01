@@ -84,7 +84,8 @@ is unsafe; use mutable inheritance for schemas whose base members must evolve.
 Codec/type-support static methods are vendor conveniences, outside the OMG
 mapping. Every generated type has a class-specific ``$codec$TypeName()`` and
 ``$typeSupport$TypeName()`` helper, used internally by generated code and provider
-discovery. Short ``codec()`` / ``typeSupport()`` helpers are omitted on classes
+discovery. If a base in another module has the same name, a number follows, as in
+``$codec$Status$1()``. Short ``codec()`` / ``typeSupport()`` helpers are omitted on classes
 used as a base in the compilation unit, preventing inherited static methods from
 silently selecting a base codec for a derived value. Applications using the OMG
 API need none of these helpers: pass the generated class to ``createTopic`` or
